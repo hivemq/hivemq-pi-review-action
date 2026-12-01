@@ -1018,7 +1018,9 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: pi-pr-review-${{ inputs.pr-number }}-${{ github.run_id }}
+          # The review artifacts carry the matrix label, so wildcard it like
+          # the judge job's own download at the top of pi_judge.
+          pattern: pi-pr-review-*-${{ inputs.pr-number }}-${{ github.run_id }}
           path: sessions
 
       - name: Download judge session artifact
@@ -1030,14 +1032,18 @@ jobs:
 
       # cicd.pipeline.task.run.id has no built-in context value, so resolve each
       # reviewer and judge job's numeric id from the runs API before span
-      # assembly. Names come from the job definitions above. One page is
-      # enough: this run holds a handful of jobs.
+      # assembly. Never fail the run over it: the exporter degrades gracefully
+      # when the file is missing. A reusable-workflow job name is prefixed with
+      # the caller job (e.g. "Merged PR / Pi Review (gpt-6-sol)"), so select on
+      # the regex and key by the trailing name the exporter's taskRunId()
+      # lookup expects. One page is enough: this run holds a handful of jobs.
       - name: Resolve job ids
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
-            --jq '[.jobs[] | select((.name | startswith("Pi Review (")) or (.name | startswith("Pi Judge ("))) | {(.name): .id}] | add // {}' \
+            --jq '[.jobs[] | select(.name | test("Pi (Review|Judge) \\")) | {(.name | split(" / ") | last): .id}] | add // {}' \
             > job-ids.json
           cat job-ids.json
 
@@ -1051,4 +1057,11 @@ jobs:
           PI_JUDGE_RESULT: ${{ needs.pi_judge.result }}
           PI_SERVICE_VERSION: ${{ inputs.action-ref }}
           PI_JOB_IDS_FILE: job-ids.json
-        run: node .pi-review-action/telemetry/emit-trace.js
+        # The action-ref checkout defaults to the v1 tag, which does not carry
+        # this PR's exporter yet; skip instead of failing the whole workflow.
+        run: |
+          if [ -f .pi-review-action/telemetry/emit-trace.js ]; then
+            node .pi-review-action/telemetry/emit-trace.js
+          else
+            echo "No exporter at .pi-review-action/telemetry/emit-trace.js in action-ref '${{ inputs.action-ref }}'; nothing to export."
+          fi
