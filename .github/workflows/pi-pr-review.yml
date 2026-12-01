@@ -33,10 +33,13 @@ on:
         default: 'none'
         type: string
     secrets:
-      # Every model runs through OpenRouter. The other four are unused and
+      # Every model runs through OpenRouter. PI_HONEYCOMB_API_KEY feeds the
+      # telemetry post job's OTLP export. The other four are unused and
       # stay declared only because callers still pass them; an undeclared
       # secret fails the call.
       PI_OPENROUTER_API_KEY:
+        required: false
+      PI_HONEYCOMB_API_KEY:
         required: false
       PI_OPENAI_API_KEY:
         required: false
@@ -427,7 +430,7 @@ jobs:
             cat pr-changed-files.txt
           } > pi-review-prompt.txt
           .pi-review-action/pi-run/pi-run.sh --out pi-review-plan.txt -- \
-            -p --model ${{ matrix.model }} ${{ matrix.thinking && format('--thinking {0}', matrix.thinking) || '' }} --no-session \
+            -p --model ${{ matrix.model }} ${{ matrix.thinking && format('--thinking {0}', matrix.thinking) || '' }} --session-dir "$RUNNER_TEMP/pi-sessions/plan" \
             "$(cat pi-review-prompt.txt)"
         env:
           OPENROUTER_API_KEY: ${{ secrets.PI_OPENROUTER_API_KEY }}
@@ -479,7 +482,7 @@ jobs:
         run: |
           set -o pipefail
           .pi-review-action/pi-run/pi-run.sh --out pi-output.md -- \
-            -p --model ${{ matrix.model }} ${{ matrix.thinking && format('--thinking {0}', matrix.thinking) || '' }} --no-session \
+            -p --model ${{ matrix.model }} ${{ matrix.thinking && format('--thinking {0}', matrix.thinking) || '' }} --session-dir "$RUNNER_TEMP/pi-sessions/review" \
             "$(cat "${{ steps.reviewer_prompt.outputs.path }}")"
 
           sed -i 's|<h2>PR Review</h2>|<h2>PR Review (${{ matrix.label }})</h2>|' pi-output.md
@@ -545,6 +548,19 @@ jobs:
             cat "$final_with_plan_file"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # The pi sessions live under RUNNER_TEMP, outside the workspace the
+      # upload step ships, so copy them in. They are uploaded even when the
+      # review failed, so the telemetry job can still report the attempt's
+      # cost. agent.json names the job's agent for the exporter.
+      - name: Copy sessions into the workspace
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/pi-sessions" ]; then
+            printf '{"agent":"%s","job":"pi_review"}\n' '${{ matrix.label }}' > "$RUNNER_TEMP/pi-sessions/agent.json"
+            mkdir -p pi-sessions
+            cp -R "$RUNNER_TEMP/pi-sessions/." pi-sessions/
+          fi
+
       - name: Upload Pi output
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -553,6 +569,7 @@ jobs:
           path: |
             pi-output.md
             pi-review-plan.txt
+            pi-sessions/
           if-no-files-found: ignore
 
   pi_judge:
@@ -724,7 +741,7 @@ jobs:
           # The judge returns its review by calling the submit_review tool, which
           # writes PI_REVIEW_OUTPUT and terminates the turn.
           .pi-review-action/pi-run/pi-run.sh --require pi-judge-review.json -- \
-            -p --model ${{ needs.setup.outputs.judge-model }} ${{ needs.setup.outputs.judge-thinking && format('--thinking {0}', needs.setup.outputs.judge-thinking) || '' }} --no-session \
+            -p --model ${{ needs.setup.outputs.judge-model }} ${{ needs.setup.outputs.judge-thinking && format('--thinking {0}', needs.setup.outputs.judge-thinking) || '' }} --session-dir "$RUNNER_TEMP/pi-sessions/judge" \
             -e .pi-review-action/review-contract/extension.mjs \
             "$(cat "${{ steps.judge_prompt.outputs.path }}")"
 
@@ -763,6 +780,17 @@ jobs:
             printf '%s\n' "$PI_FINAL_MESSAGE"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Same as the review job: copy the sessions into the workspace before
+      # upload, even when the judge failed.
+      - name: Copy sessions into the workspace
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/pi-sessions" ]; then
+            printf '{"agent":"%s","job":"pi_judge"}\n' '${{ needs.setup.outputs.judge-label }}' > "$RUNNER_TEMP/pi-sessions/agent.json"
+            mkdir -p pi-sessions
+            cp -R "$RUNNER_TEMP/pi-sessions/." pi-sessions/
+          fi
+
       - name: Upload judge output
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -772,6 +800,7 @@ jobs:
             pi-judge-review.json
             pi-judge-output.md
             judge-input.md
+            pi-sessions/
           if-no-files-found: ignore
 
   # The only job that writes to the PR. It runs no model, holds no API keys, and
@@ -944,3 +973,81 @@ jobs:
               conclusion: result.conclusion,
               output: { title: `Pi review (fail-on: ${process.env.FAIL_ON})`, summary: result.summary },
             });
+
+  # Telemetry. Always runs — even when the review or judge failed or was
+  # cancelled — so every run attempt still lands one trace in Honeycomb. It
+  # downloads the session artifacts the model jobs uploaded, exports one
+  # OTLP/GenAI trace for the attempt, and posts nothing to the PR.
+  pi_telemetry:
+    name: Pi Telemetry
+    needs: [pi_review, pi_judge]
+    if: ${{ !cancelled() }}
+    runs-on: "${{ inputs.runner-label }}"
+    timeout-minutes: 15
+    # contents: read is for the action-repo checkout. actions: read is for the
+    # job-id lookup below, which fills cicd.pipeline.task.run.id from the runs
+    # API. No model, no PR write token.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout action repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: hivemq/hivemq-pi-review-action
+          ref: ${{ inputs.action-ref }}
+          path: .pi-review-action
+
+      - name: Check for Node.js
+        id: deps
+        run: |
+          if ! node --version 2>/dev/null | grep -q '^v24\.'; then
+            echo "need_node=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Node.js
+        if: steps.deps.outputs.need_node == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      # Zero artifact matches is normal — merged or skipped runs, or a caller
+      # without a Honeycomb key — so tolerate it like pi_post tolerates a
+      # missing judge artifact.
+      - name: Download review session artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: pi-pr-review-${{ inputs.pr-number }}-${{ github.run_id }}
+          path: sessions
+
+      - name: Download judge session artifact
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: pi-judge-${{ inputs.pr-number }}-${{ github.run_id }}
+          path: sessions
+
+      # cicd.pipeline.task.run.id has no built-in context value, so resolve each
+      # reviewer and judge job's numeric id from the runs API before span
+      # assembly. Names come from the job definitions above.
+      - name: Resolve job ids
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+            --jq '[.jobs[] | select((.name | startswith("Pi Review (")) or (.name | startswith("Pi Judge ("))) | {(.name): .id}] | add // {}' \
+            > job-ids.json
+          cat job-ids.json
+
+      - name: Export trace to Honeycomb
+        env:
+          PI_HONEYCOMB_API_KEY: ${{ secrets.PI_HONEYCOMB_API_KEY }}
+          PI_OPENROUTER_API_KEY: ${{ secrets.PI_OPENROUTER_API_KEY }}
+          PI_SESSIONS_DIR: sessions
+          PI_PR_NUMBER: ${{ inputs.pr-number }}
+          PI_REVIEW_RESULT: ${{ needs.pi_review.result }}
+          PI_JUDGE_RESULT: ${{ needs.pi_judge.result }}
+          PI_SERVICE_VERSION: ${{ inputs.action-ref }}
+          PI_JOB_IDS_FILE: job-ids.json
+        run: node .pi-review-action/telemetry/emit-trace.js
