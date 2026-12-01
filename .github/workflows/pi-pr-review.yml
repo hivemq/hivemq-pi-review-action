@@ -1030,12 +1030,13 @@ jobs:
 
       # cicd.pipeline.task.run.id has no built-in context value, so resolve each
       # reviewer and judge job's numeric id from the runs API before span
-      # assembly. Names come from the job definitions above.
+      # assembly. Names come from the job definitions above. One page is
+      # enough: this run holds a handful of jobs.
       - name: Resolve job ids
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
             --jq '[.jobs[] | select((.name | startswith("Pi Review (")) or (.name | startswith("Pi Judge ("))) | {(.name): .id}] | add // {}' \
             > job-ids.json
           cat job-ids.json
