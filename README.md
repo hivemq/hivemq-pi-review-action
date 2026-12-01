@@ -26,6 +26,20 @@ It writes the validated JSON to `$PI_REVIEW_OUTPUT` and ends the turn
 The PR comment and the inline comments are both rendered from that JSON by
 `review-contract/render.js`. Nothing parses the model's prose.
 
+## Telemetry
+
+The review, judge and plan pi calls persist their sessions, and an always-running
+`pi_telemetry` job exports one OpenTelemetry GenAI trace per run attempt to
+Honeycomb: one `invoke_workflow` root span, one `invoke_agent` span per reviewer
+and judge job, and one `chat` span per model call. Each chat span carries the
+`gen_ai.usage.*` token attributes and a cost: `pi_review.cost.billed_usd` resolved
+from OpenRouter's generation lookup, tagged `pi_review.cost.source=billed`, or, when
+the lookup stays unresolved after the retry budget, pi's catalog estimate tagged
+`pi_review.cost.source=catalog`. The root span carries `pi_review.findings.count`
+and `pi_review.cost.total_usd`, the sum of the chat spans' `pi_review.cost.billed_usd`.
+No prompt, output or tool text is ever exported. Without `PI_HONEYCOMB_API_KEY` the
+job is a no-op and the workflow still concludes success.
+
 ## Architecture
 
 Two components work together:
@@ -95,6 +109,7 @@ jobs:
       post-comment: ${{ fromJson(needs.resolve.outputs.post-comment) }}
     secrets:
       PI_OPENROUTER_API_KEY: ${{ secrets.PI_OPENROUTER_API_KEY }}
+      PI_HONEYCOMB_API_KEY: ${{ secrets.PI_HONEYCOMB_API_KEY }}
 ```
 
 ## Security model
@@ -110,6 +125,7 @@ job only what it needs:
 | `pi_judge`  | yes          | yes            | no          |
 | `pi_post`   | no (JSON review only) | no    | yes         |
 | `pi_gate`   | no (JSON review only) | no    | all the caller grants |
+| `pi_telemetry` | no (session files only) | no | no       |
 
 - **Fork PRs are refused.** `setup` fails when the PR head is not in the base
   repository, whatever the trigger. A fork PR is content from someone without
@@ -212,6 +228,7 @@ To opt in, pass `comment-style: inline` in the caller workflow:
 | Secret                  | Description                                                    |
 |-------------------------|----------------------------------------------------------------|
 | `PI_OPENROUTER_API_KEY` | OpenRouter API key. Every model, the judge included, runs through OpenRouter. |
+| `PI_HONEYCOMB_API_KEY`  | Honeycomb ingest key for the prod environment. When set, an always-running telemetry job exports one OpenTelemetry GenAI trace per run attempt (spans per reviewer/judge job and per model call, with token usage and billed cost). Leave it unset and the job no-ops: the run still concludes success. |
 
 `PI_OPENAI_API_KEY`, `PI_ANTHROPIC_API_KEY`, `PI_DEEPSEEK_API_KEY` and `PI_ZAI_API_KEY` are
 deprecated. The workflow still accepts them so existing callers keep working, but no job reads them.
