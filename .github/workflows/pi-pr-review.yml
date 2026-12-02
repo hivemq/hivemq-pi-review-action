@@ -962,6 +962,7 @@ jobs:
               parseReview,
               checkRunOutput,
               newestGateCheck,
+              escapeWorkflowCommandValue,
             } = require('./.pi-review-action/review-contract/gate');
 
             const headSha = process.env.HEAD_SHA;
@@ -1011,5 +1012,7 @@ jobs:
             });
             core.info(`${GATE_CHECK_NAME}: ${conclusion}`);
             if (conclusion !== 'success') {
-              core.setFailed(output.summary);
+              // The summary carries judge-derived text, so escape it as workflow
+              // command data; the runner decodes it back for display.
+              core.setFailed(escapeWorkflowCommandValue(output.summary));
             }
