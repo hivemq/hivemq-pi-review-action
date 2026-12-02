@@ -10,6 +10,8 @@ AI-powered pull request reviews using multiple models in parallel, with a judge 
 - **PR comment upsert**: Posts/updates a single judge comment on the PR (with `<!-- pi-judge -->` marker)
 - **Inline review comments**: Optionally posts findings as line-level PR review comments instead of a single global
   comment, with off-diff findings attached as file-level comments
+- **Pi gate**: Optionally publishes a required `Pi gate` check run from the judge result, so rulesets can block merges
+  while any `critical` or `high` finding is open — no label or comment required
 - **Flexible triggers**: Supports `pull_request` (label), `issue_comment` (`/review`), and `workflow_dispatch`
 
 ## Judge output contract
@@ -83,10 +85,14 @@ jobs:
   review:
     needs: resolve
     if: needs.resolve.outputs.should-run == 'true'
+    # checks: write is required whenever the `gate` input is on: a called
+    # workflow is capped by its caller's grant, and the pi_gate job publishes
+    # a check run.
     permissions:
       contents: read
       issues: write
       pull-requests: write
+      checks: write
     # Pin to a reviewed commit SHA (with a `# v1` comment) and pass the same SHA
     # as `action-ref`, so the prompts and scripts the jobs run follow the pin.
     uses: hivemq/hivemq-pi-review-action/.github/workflows/pi-pr-review.yml@v1
@@ -109,6 +115,7 @@ job only what it needs:
 | `pi_review` | yes          | yes            | no          |
 | `pi_judge`  | yes          | yes            | no          |
 | `pi_post`   | no (JSON review only) | no    | yes         |
+| `pi_gate`   | metadata only | no            | yes (`checks`) |
 
 - **Fork PRs are refused.** `setup` fails when the PR head is not in the base
   repository, whatever the trigger. A fork PR is content from someone without
@@ -124,13 +131,64 @@ job only what it needs:
   and prefer ephemeral runners. A persistent self-hosted runner keeps state
   between jobs.
 - **Injected text can still shape the review's wording.** It cannot reach the
-  token or the keys through `pi_post`.
+  token or the keys through `pi_post` or `pi_gate`. `pi_gate` escapes anything
+  judge-derived before it reaches a workflow command or check-run output
+  (`review-contract/gate.js`), and fails closed when the judge artifact is
+  missing or malformed.
+
+## Pi gate
+
+Set `gate: true` on both the composite action and the reusable workflow to make
+the review a merge requirement. A ruleset on `master`, `master-4.28` or
+`master-4.55` can then require the `Pi gate` check: it fails while any `critical`
+or `high` finding is open, passes once none remain, and fails closed when the
+judge artifact is missing or malformed.
+
+The gate defaults off; without it, nothing changes for existing callers.
+
+Composite action classification with `gate: true`:
+
+| Event                                          | `should-run` | `gate-reuse` |
+|------------------------------------------------|--------------|--------------|
+| `pull_request` `opened`/`reopened`/`synchronize` | `true`     | `false`      |
+| `pull_request` `labeled` with another label     | `false`      | `true`       |
+| `pull_request` `labeled` with `review`/`manual-review` | as before | `false`  |
+| everything else                                 | as before    | `false`      |
+
+The reuse path exists so that labeling a PR (say, for triage) does not invalidate
+an already-green gate: the `pi_gate` job re-publishes the newest `Pi gate` result
+for the current PR head SHA instead of re-evaluating. The lookup matches the
+current head SHA only, so a push after the last green gate fails closed until a
+fresh review runs — pushes (`synchronize`) always trigger a fresh review.
+
+Caller wiring with the gate on:
+
+```yaml
+  review:
+    needs: resolve
+    if: needs.resolve.outputs.should-run == 'true' || needs.resolve.outputs.gate-reuse == 'true'
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      checks: write
+    uses: hivemq/hivemq-pi-review-action/.github/workflows/pi-pr-review.yml@v1
+    with:
+      pr-number: ${{ fromJson(needs.resolve.outputs.pr-number) }}
+      post-comment: ${{ fromJson(needs.resolve.outputs.post-comment) }}
+      gate: true
+      gate-reuse: ${{ fromJson(needs.resolve.outputs.gate-reuse) }}
+```
+
+The calling job must grant `checks: write`: a called workflow may not request
+more permissions than its caller grants, and `pi_gate` publishes the check run.
 
 ## Composite Action Inputs
 
 | Input                        | Required | Default                     | Description                                                                                  |
 |------------------------------|----------|-----------------------------|----------------------------------------------------------------------------------------------|
 | `allowed-comment-associations` | no       | `OWNER,MEMBER,COLLABORATOR` | Comma-separated author associations allowed to trigger `/review`. Empty = allow anyone. |
+| `gate`                       | no       | `false`                     | Gate mode: pushes to open PRs trigger a review and unrelated labels request gate reuse.       |
 
 ## Composite Action Outputs
 
@@ -139,6 +197,7 @@ job only what it needs:
 | `should-run`   | Whether the review should run (`true`/`false`)       |
 | `pr-number`    | The PR number to review                              |
 | `post-comment` | Whether to post/update a PR comment (`true`/`false`) |
+| `gate-reuse`   | Whether the newest `Pi gate` result should be re-published instead of re-reviewing |
 
 ## Reusable Workflow Inputs
 
@@ -149,6 +208,8 @@ job only what it needs:
 | `comment-style` | `string`  | no       | `global` | `global` for a single PR comment, `inline` for line-level review comments |
 | `runner-label`  | `string`  | no       | `pi`     | Runner label for review/judge jobs                     |
 | `action-ref`    | `string`  | no       | `v1`     | Git ref of this action to check out for prompt files   |
+| `gate`          | `boolean` | no       | `false`  | Publish the required `Pi gate` check run from the judge result |
+| `gate-reuse`    | `boolean` | no       | `false`  | Re-publish the newest `Pi gate` result for the PR head instead of re-reviewing |
 
 ## Comment Styles
 
@@ -239,7 +300,7 @@ are inherited from OpenRouter's other models. `routing`, `max-tokens` and `compa
 
 ## Event Handling
 
-The composite action handles three event types:
+Without the gate, the composite action handles three event types:
 
 | Event               | Condition                              | post-comment                  |
 |---------------------|----------------------------------------|-------------------------------|
