@@ -27,6 +27,16 @@ on:
         required: false
         default: 'v1'
         type: string
+      gate:
+        description: 'Publish a required Pi gate check run from the judge result'
+        required: false
+        default: false
+        type: boolean
+      gate-reuse:
+        description: 'Re-publish the newest Pi gate result for the PR head instead of reviewing'
+        required: false
+        default: false
+        type: boolean
     secrets:
       # Every model runs through OpenRouter. The other four are unused and
       # stay declared only because callers still pass them; an undeclared
@@ -247,7 +257,10 @@ jobs:
   pi_review:
     name: "Pi Review (${{ matrix.label }})"
     needs: [setup]
-    if: ${{ !cancelled() && needs.setup.result == 'success' && needs.setup.outputs.merge-ref-available == 'true' }}
+    # On the reuse path the review jobs stay skipped; pi_gate re-publishes the
+    # newest Pi gate result instead (pi_judge and pi_post skip with it through
+    # their own needs conditions).
+    if: ${{ !cancelled() && !inputs.gate-reuse && needs.setup.result == 'success' && needs.setup.outputs.merge-ref-available == 'true' }}
     runs-on: "${{ inputs.runner-label }}"
     # A wedged `pi` call otherwise holds a self-hosted runner until GitHub's
     # 6-hour default.
@@ -880,4 +893,123 @@ jobs:
                 issue_number,
                 body,
               });
+            }
+
+  # Publishes the required `Pi gate` check run from the judge artifact, so the
+  # hivemq/github master* rulesets can block merges on it. Runs no model, holds
+  # no API keys; it treats the judge's review as data.
+  pi_gate:
+    name: Pi gate
+    needs: [setup, pi_judge]
+    # On the review path it waits for pi_judge; on the reuse path pi_judge is
+    # skipped, so a plain needs.pi_judge.result == 'success' gate would keep
+    # this job from running exactly when it must re-publish the prior result.
+    if: ${{ !cancelled() && inputs.gate && (inputs.gate-reuse || needs.pi_judge.result == 'success') }}
+    runs-on: "${{ inputs.runner-label }}"
+    timeout-minutes: 15
+    # The caller caps the called workflow, so the job that calls this workflow
+    # must also grant checks: write or the check run cannot be published.
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: write
+    steps:
+      - name: Checkout action repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: hivemq/hivemq-pi-review-action
+          ref: ${{ inputs.action-ref }}
+          path: .pi-review-action
+
+      - name: Resolve PR head SHA
+        id: head
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            // The caller's github.sha is the merge commit on pull_request events
+            // and the default-branch SHA on issue_comment and workflow_dispatch,
+            // so resolve the head through the pulls API for every trigger.
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: ${{ inputs.pr-number }},
+            });
+            core.setOutput('sha', pr.head.sha);
+
+      - name: Download judge output
+        if: ${{ !inputs.gate-reuse }}
+        # A missing artifact must fail closed at the publish step, not abort the
+        # job before the failing check run is written.
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pi-judge-${{ inputs.pr-number }}-${{ github.run_id }}
+          path: judge
+
+      - name: Publish Pi gate check run
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          GATE_REUSE: ${{ inputs.gate-reuse }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const fs = require('fs');
+            const {
+              GATE_CHECK_NAME,
+              gateConclusion,
+              parseReview,
+              checkRunOutput,
+              newestGateCheck,
+            } = require('./.pi-review-action/review-contract/gate');
+
+            const headSha = process.env.HEAD_SHA;
+            let conclusion;
+            let output;
+
+            if (process.env.GATE_REUSE === 'true') {
+              // Reuse keys on the current head SHA only: a push after the last
+              // green gate finds no prior result for the new head, so it fails
+              // closed instead of re-serving a stale pass.
+              const { data } = await github.rest.checks.listForRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: headSha,
+                filter: 'latest',
+                per_page: 100,
+              });
+              const prior = newestGateCheck(data.check_runs);
+              if (prior) {
+                conclusion = prior.conclusion;
+                output = {
+                  title: prior.output?.title ?? GATE_CHECK_NAME,
+                  summary: prior.output?.summary ?? '',
+                  text: prior.output?.text ?? '',
+                };
+                core.info(`Reusing the ${GATE_CHECK_NAME} result '${conclusion}' for head ${headSha}.`);
+              } else {
+                conclusion = 'failure';
+                output = checkRunOutput(null, `No prior ${GATE_CHECK_NAME} result exists for head ${headSha}; failing closed.`);
+              }
+            } else {
+              const review = fs.existsSync('judge/pi-judge-review.json')
+                ? parseReview(fs.readFileSync('judge/pi-judge-review.json', 'utf8'))
+                : null;
+              conclusion = gateConclusion(review);
+              output = checkRunOutput(review);
+            }
+
+            await github.rest.checks.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: GATE_CHECK_NAME,
+              head_sha: headSha,
+              status: 'completed',
+              conclusion,
+              output,
+            });
+            core.info(`${GATE_CHECK_NAME}: ${conclusion}`);
+            if (conclusion !== 'success') {
+              core.setFailed(output.summary);
             }

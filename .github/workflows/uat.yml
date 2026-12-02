@@ -49,11 +49,12 @@ jobs:
     needs: find_merged_pr
     uses: ./.github/workflows/pi-pr-review.yml
     # A called workflow may not request more than its caller grants, and
-    # pi_post asks for these even though it never runs here.
+    # pi_post and pi_gate ask for these even though they never run here.
     permissions:
       contents: read
       pull-requests: write
       issues: write
+      checks: write
     with:
       pr-number: ${{ fromJSON(needs.find_merged_pr.outputs.number) }}
       runner-label: ubuntu-latest
@@ -98,6 +99,9 @@ jobs:
           expect "Pi Review" skipped
           expect "Pi Judge" skipped
           expect "Pi Post" skipped
+          # Gate stays off here (no gate input passed), so the gate job must
+          # skip and the call must still conclude success.
+          expect "Pi gate" skipped
 
           if [ "$CALL_RESULT" != "success" ]; then
             echo "::error::pi-pr-review.yml concluded '$CALL_RESULT', want 'success'."
