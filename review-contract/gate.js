@@ -44,7 +44,9 @@ function formatFinding(issue) {
 // Shapes the check run's output block. `missingReason` overrides the default
 // fail-closed summary, e.g. on the reuse path when no prior result exists.
 function checkRunOutput(review, missingReason) {
-  if (!review) {
+  // parseReview returns any JSON that parses, so a truthy review can still lack
+  // an issues array; it gets the same fail-closed treatment as no review at all.
+  if (!review || !Array.isArray(review.issues)) {
     return {
       title: `${GATE_CHECK_NAME}: failed closed`,
       summary: missingReason ?? 'The judge artifact is missing or unreadable; failing closed.',

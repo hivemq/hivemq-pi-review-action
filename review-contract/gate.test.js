@@ -99,6 +99,11 @@ test('a malformed artifact therefore fails the gate', () => {
   assert.strictEqual(gateConclusion(parseReview('not json')), 'failure');
 });
 
+test('a parseable-but-malformed artifact fails the gate without an issues array', () => {
+  assert.strictEqual(gateConclusion({ summary: 'drifted' }), 'failure');
+  assert.strictEqual(gateConclusion(5), 'failure');
+});
+
 // --- check-run output ---
 
 test('the output of a passing gate reports no blocking findings', () => {
@@ -118,6 +123,16 @@ test('the output of a failing gate lists the blocking findings', () => {
 test('a missing review produces a fail-closed summary', () => {
   const out = checkRunOutput(null);
   assert.match(out.summary, /missing or unreadable/);
+});
+
+// parseReview returns any JSON that parses, so a valid-JSON artifact without an
+// issues array must produce fail-closed output, not crash the publish step.
+test('a parseable-but-malformed artifact produces fail-closed output, not a crash', () => {
+  for (const bad of [{ summary: 'drifted' }, { issues: 'drifted' }, 5]) {
+    const out = checkRunOutput(bad);
+    assert.match(out.summary, /missing or unreadable/);
+    assert.match(out.title, /failed closed/);
+  }
 });
 
 test('a missing review honors a custom fail-closed reason', () => {

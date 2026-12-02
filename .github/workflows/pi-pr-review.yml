@@ -901,10 +901,13 @@ jobs:
   pi_gate:
     name: Pi gate
     needs: [setup, pi_judge]
-    # On the review path it waits for pi_judge; on the reuse path pi_judge is
-    # skipped, so a plain needs.pi_judge.result == 'success' gate would keep
-    # this job from running exactly when it must re-publish the prior result.
-    if: ${{ !cancelled() && inputs.gate && (inputs.gate-reuse || needs.pi_judge.result == 'success') }}
+    # On the reuse path pi_judge is skipped, so a plain
+    # needs.pi_judge.result == 'success' gate would keep this job from running
+    # exactly when it must re-publish the prior result. On the review path it
+    # must also run when pi_judge FAILED: a failed judge usually means the
+    # artifact is missing, and the publish step must write that failure as the
+    # gate's own failing check run instead of leaving the check absent.
+    if: ${{ !cancelled() && inputs.gate && (inputs.gate-reuse || needs.pi_judge.result != 'skipped') }}
     runs-on: "${{ inputs.runner-label }}"
     timeout-minutes: 15
     # The caller caps the called workflow, so the job that calls this workflow

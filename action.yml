@@ -89,11 +89,16 @@ runs:
           if [ "${{ inputs.gate }}" = "true" ]; then
             case "${{ github.event.action }}" in
               opened|reopened|synchronize)
-                # Pushes to an open PR always run a fresh review; no label or
-                # comment needed, because the gate check is required to merge.
-                should_run=true
-                pr_number="${{ github.event.pull_request.number }}"
-                post_comment=true
+                # Pushes to an open non-draft PR always run a fresh review; no
+                # label or comment needed, because the gate check is required
+                # to merge. Drafts stay unmergeable, so auto-reviewing their
+                # pushes would only spend review on a PR that cannot merge yet;
+                # 'manual-review' remains the opt-in trigger for a draft.
+                if [ "$is_draft" != "true" ]; then
+                  should_run=true
+                  pr_number="${{ github.event.pull_request.number }}"
+                  post_comment=true
+                fi
                 ;;
               labeled)
                 # Any label unrelated to the review only needs the newest Pi

@@ -85,9 +85,9 @@ jobs:
   review:
     needs: resolve
     if: needs.resolve.outputs.should-run == 'true'
-    # checks: write is required whenever the `gate` input is on: a called
-    # workflow is capped by its caller's grant, and the pi_gate job publishes
-    # a check run.
+    # checks: write is required of EVERY caller, gate on or off: GitHub caps a
+    # called workflow by its caller's grant, and the reusable workflow declares
+    # checks: write on its pi_gate job even when the gate input stays off.
     permissions:
       contents: read
       issues: write
@@ -144,13 +144,19 @@ the review a merge requirement. A ruleset on `master`, `master-4.28` or
 or `high` finding is open, passes once none remain, and fails closed when the
 judge artifact is missing or malformed.
 
-The gate defaults off; without it, nothing changes for existing callers.
+The gate itself defaults off: gate behavior (push triggers, gate reuse, check
+publication) only exists when `gate: true`. One thing does change for every
+caller, though: the job that calls this workflow must now grant `checks: write`,
+because GitHub statically caps a called workflow's permissions by its caller's
+grant and the reusable workflow declares `checks: write` on `pi_gate` even when
+that job will never run. Existing callers must add that grant as part of the
+upgrade, before or with this release.
 
 Composite action classification with `gate: true`:
 
 | Event                                          | `should-run` | `gate-reuse` |
 |------------------------------------------------|--------------|--------------|
-| `pull_request` `opened`/`reopened`/`synchronize` | `true`     | `false`      |
+| `pull_request` `opened`/`reopened`/`synchronize` (non-draft) | `true` | `false` |
 | `pull_request` `labeled` with another label     | `false`      | `true`       |
 | `pull_request` `labeled` with `review`/`manual-review` | as before | `false`  |
 | everything else                                 | as before    | `false`      |
@@ -159,7 +165,9 @@ The reuse path exists so that labeling a PR (say, for triage) does not invalidat
 an already-green gate: the `pi_gate` job re-publishes the newest `Pi gate` result
 for the current PR head SHA instead of re-evaluating. The lookup matches the
 current head SHA only, so a push after the last green gate fails closed until a
-fresh review runs — pushes (`synchronize`) always trigger a fresh review.
+fresh review runs — pushes (`synchronize`) always trigger a fresh review. Draft
+PRs are skipped on the push path (they cannot merge, so a gate run would be
+wasted spend); `manual-review` remains the opt-in trigger for a draft.
 
 Caller wiring with the gate on:
 
@@ -180,8 +188,10 @@ Caller wiring with the gate on:
       gate-reuse: ${{ fromJson(needs.resolve.outputs.gate-reuse) }}
 ```
 
-The calling job must grant `checks: write`: a called workflow may not request
-more permissions than its caller grants, and `pi_gate` publishes the check run.
+The calling job must grant `checks: write` whether or not it passes `gate: true`:
+a called workflow may not request more permissions than its caller grants, and
+the reusable workflow declares `checks: write` on `pi_gate` unconditionally, so
+GitHub rejects the call from a caller that lacks the grant.
 
 ## Composite Action Inputs
 
