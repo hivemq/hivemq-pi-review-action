@@ -7,6 +7,16 @@ inputs:
       via /review comment (e.g. OWNER,MEMBER,COLLABORATOR). Leave empty to allow anyone.
     required: false
     default: 'OWNER,MEMBER,COLLABORATOR'
+  gate:
+    description: >-
+      Gate mode: also classify pull_request opened/reopened/synchronize as review
+      triggers, and classify any other labeled event as a gate-reuse request
+      (the newest Pi gate result for the PR head is re-published instead of
+      re-running the review). Leave false to keep the label/comment/dispatch
+      triggers only.
+    required: false
+    default: false
+    type: boolean
 outputs:
   should-run:
     description: 'Whether the review should run (true/false)'
@@ -17,6 +27,9 @@ outputs:
   post-comment:
     description: 'Whether to post/update a PR comment (true/false)'
     value: ${{ steps.resolve.outputs.post-comment }}
+  gate-reuse:
+    description: 'Whether the event only needs the newest Pi gate result re-published (true/false)'
+    value: ${{ steps.resolve.outputs.gate-reuse }}
 runs:
   using: composite
   steps:
@@ -28,6 +41,7 @@ runs:
         should_run=false
         pr_number=""
         post_comment=false
+        gate_reuse=false
 
         if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
           should_run=true
@@ -64,18 +78,43 @@ runs:
           #   'manual-review' — an explicit, manually-added label that triggers
           #                     regardless of draft state, letting authors get a
           #                     Pi review before marking the PR ready for review.
+          # They stay live with the gate on: a human can still demand a fresh
+          # review by label instead of waiting for the next push.
           if { [ "$label_name" = "review" ] && [ "$is_draft" != "true" ]; } || [ "$label_name" = "manual-review" ]; then
             should_run=true
             pr_number="${{ github.event.pull_request.number }}"
             post_comment=true
+          fi
+
+          if [ "${{ inputs.gate }}" = "true" ]; then
+            case "${{ github.event.action }}" in
+              opened|reopened|synchronize)
+                # Pushes to an open PR always run a fresh review; no label or
+                # comment needed, because the gate check is required to merge.
+                should_run=true
+                pr_number="${{ github.event.pull_request.number }}"
+                post_comment=true
+                ;;
+              labeled)
+                # Any label unrelated to the review only needs the newest Pi
+                # gate result for the current head re-published; the review
+                # jobs stay skipped and the green check stays green.
+                if [ "$label_name" != "review" ] && [ "$label_name" != "manual-review" ]; then
+                  gate_reuse=true
+                  pr_number="${{ github.event.pull_request.number }}"
+                fi
+                ;;
+            esac
           fi
         fi
 
         echo "should-run=$should_run" >> "$GITHUB_OUTPUT"
         echo "pr-number=$pr_number" >> "$GITHUB_OUTPUT"
         echo "post-comment=$post_comment" >> "$GITHUB_OUTPUT"
+        echo "gate-reuse=$gate_reuse" >> "$GITHUB_OUTPUT"
 
         echo "Event: ${{ github.event_name }}"
         echo "should-run=$should_run"
         echo "pr-number=$pr_number"
         echo "post-comment=$post_comment"
+        echo "gate-reuse=$gate_reuse"
