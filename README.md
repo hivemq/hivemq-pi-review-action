@@ -125,7 +125,7 @@ job only what it needs:
 | `pi_judge`  | yes          | yes            | no          |
 | `pi_post`   | no (JSON review only) | no    | yes         |
 | `pi_gate`   | no (JSON review only) | no    | all the caller grants |
-| `pi_telemetry` | no (session files only) | no | no       |
+| `pi_telemetry` | no (session files only) | OpenRouter, cost lookup only | no       |
 
 - **Fork PRs are refused.** `setup` fails when the PR head is not in the base
   repository, whatever the trigger. A fork PR is content from someone without
