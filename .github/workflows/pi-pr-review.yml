@@ -1022,14 +1022,16 @@ jobs:
           # The review artifacts carry the matrix label, so wildcard it like
           # the judge job's own download at the top of pi_judge.
           pattern: pi-pr-review-*-${{ inputs.pr-number }}-${{ github.run_id }}
-          path: sessions
+          # A pattern with one match extracts straight into path, so each
+          # download gets its own directory to keep trees apart.
+          path: sessions/review
 
       - name: Download judge session artifact
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: pi-judge-${{ inputs.pr-number }}-${{ github.run_id }}
-          path: sessions
+          path: sessions/judge
 
       # Telemetry is best effort: a Honeycomb outage or bad key must never
       # fail the workflow run the review and judge already concluded.

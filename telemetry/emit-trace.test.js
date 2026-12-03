@@ -370,6 +370,36 @@ test('counts both attempts of a retried call and one copy of a repeated generati
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('reads the layout a one-reviewer run downloads', async () => {
+  const honeycomb = await startCaptureServer();
+  const openrouter = await startOpenRouterServer({ 'gen-billed': 0.00123, 'gen-judge': 0.00077 });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-'));
+  writeFixtureSessions(root);
+  // A pattern with one match extracts straight into its path, so each
+  // download's files sit directly under sessions/review or sessions/judge.
+  const sessions = path.join(root, 'sessions');
+  fs.renameSync(path.join(sessions, 'pi-pr-review-gpt-6-sol-17-42'), path.join(sessions, 'review'));
+  fs.renameSync(path.join(sessions, 'pi-judge-17-42'), path.join(sessions, 'judge'));
+
+  const result = await run(baseEnv({
+    honeycombUrl: `http://127.0.0.1:${honeycomb.port}/v1/traces`,
+    openrouterUrl: `http://127.0.0.1:${openrouter.port}/api/v1/generation`,
+    sessionsDir: sessions,
+  }));
+  assert.strictEqual(result.status, 0, result.stderr);
+
+  const all = spansOf(honeycomb.bodies[0]);
+  const agents = all.filter((s) => s.span.name === 'invoke_agent').map((a) => attrMap(a.span)['cicd.pipeline.task.name']).sort();
+  assert.deepStrictEqual(agents, ['Pi Judge (judge)', 'Pi Review (gpt-6-sol)']);
+  assert.strictEqual(all.filter((s) => s.span.name === 'chat').length, 3);
+  const rootAttrs = attrMap(all.find((s) => s.span.name === 'invoke_workflow').span);
+  assert.strictEqual(rootAttrs['pi_review.findings.count'], 2);
+
+  await honeycomb.close();
+  await openrouter.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('records no prompt, output or tool text on any span', async () => {
   const honeycomb = await startCaptureServer();
   const openrouter = await startOpenRouterServer({});
