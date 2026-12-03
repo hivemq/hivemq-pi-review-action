@@ -99,7 +99,7 @@ function writeSession(dir, name, entries) {
 
 // Builds the artifact layout the telemetry job downloads:
 //   sessions/<artifact>/pi-sessions/{agent.json,<stage>/*.jsonl}
-function writeFixtureSessions(root, { billedGeneration = true } = {}) {
+function writeFixtureSessions(root, { billedGeneration = true, judgeAgent = 'judge' } = {}) {
   const reviewArt = path.join(root, 'sessions', 'pi-pr-review-gpt-6-sol-17-42', 'pi-sessions');
   fs.mkdirSync(reviewArt, { recursive: true });
   fs.writeFileSync(
@@ -132,7 +132,7 @@ function writeFixtureSessions(root, { billedGeneration = true } = {}) {
   fs.mkdirSync(judgeArt, { recursive: true });
   fs.writeFileSync(
     path.join(judgeArt, 'agent.json'),
-    JSON.stringify({ agent: 'judge', job: 'pi_judge' }),
+    JSON.stringify({ agent: judgeAgent, job: 'pi_judge' }),
   );
   writeSession(path.join(judgeArt, 'judge'), '2_judge.jsonl', [
     { type: 'session', version: 3, id: 'judge-s', timestamp: '2026-01-01T00:02:00.000Z', cwd: '/w' },
@@ -163,7 +163,6 @@ function baseEnv(overrides) {
     PI_REVIEW_RESULT: 'success',
     PI_JUDGE_RESULT: 'success',
     PI_SERVICE_VERSION: 'v1',
-    PI_JOB_IDS_FILE: '',
     GITHUB_REPOSITORY: 'acme/widget',
     GITHUB_RUN_ID: '42',
     GITHUB_RUN_ATTEMPT: '2',
@@ -279,23 +278,45 @@ test('emits one trace with workflow, agent and chat spans and billed costs', asy
   assert.strictEqual(someChat['gen_ai.usage.cache_write.input_tokens'], 2);
   assert.strictEqual(someChat['gen_ai.usage.reasoning_tokens'], 7);
 
-  // Task run ids resolved from the job ids file.
-  const jobIdsFile = path.join(root, 'job-ids.json');
-  fs.writeFileSync(jobIdsFile, JSON.stringify({ 'Pi Review (gpt-6-sol)': 777, 'Pi Judge (judge)': 888 }));
-  const env2 = { ...env, PI_JOB_IDS_FILE: jobIdsFile };
-  const result2 = await run(env2);
-  assert.strictEqual(result2.status, 0, result2.stderr);
-  await new Promise((r) => setTimeout(r, 50));
-  const all2 = spansOf(honeycomb.bodies[honeycomb.bodies.length - 1]);
-  const agents2 = all2.filter((s) => s.span.name === 'invoke_agent');
-  assert.strictEqual(
-    agents2.some((a) => attrMap(a.span)['pi_review.agent'] === 'gpt-6-sol' && attrMap(a.span)['cicd.pipeline.task.run.id'] === 777),
-    true,
-  );
-  assert.strictEqual(
-    agents2.some((a) => attrMap(a.span)['pi_review.agent'] === 'judge' && attrMap(a.span)['cicd.pipeline.task.run.id'] === 888),
-    true,
-  );
+  // No span carries a job id: the lookup needs actions: read, which callers
+  // don't grant.
+  for (const { span } of all) {
+    assert.strictEqual(attrMap(span)['cicd.pipeline.task.run.id'], undefined);
+  }
+
+  await honeycomb.close();
+  await openrouter.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('keeps each chat under its own agent when two agents share a name', async () => {
+  const honeycomb = await startCaptureServer();
+  const openrouter = await startOpenRouterServer({ 'gen-billed': 0.00123, 'gen-judge': 0.00077 });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-'));
+  // The workflow derives the judge label from a model id, so it can match a
+  // reviewer's label.
+  writeFixtureSessions(root, { judgeAgent: 'gpt-6-sol' });
+
+  const result = await run(baseEnv({
+    honeycombUrl: `http://127.0.0.1:${honeycomb.port}/v1/traces`,
+    openrouterUrl: `http://127.0.0.1:${openrouter.port}/api/v1/generation`,
+    sessionsDir: path.join(root, 'sessions'),
+  }));
+  assert.strictEqual(result.status, 0, result.stderr);
+
+  const all = spansOf(honeycomb.bodies[0]);
+  const agents = all.filter((s) => s.span.name === 'invoke_agent');
+  const chats = all.filter((s) => s.span.name === 'chat');
+  assert.strictEqual(agents.length, 2);
+  assert.strictEqual(chats.length, 3);
+
+  const byTask = new Map(agents.map((a) => [attrMap(a.span)['cicd.pipeline.task.name'], a.span.spanId]));
+  const childStages = (task) => chats
+    .filter((c) => c.span.parentSpanId === byTask.get(task))
+    .map((c) => attrMap(c.span)['pi_review.stage'])
+    .sort();
+  assert.deepStrictEqual(childStages('Pi Review (gpt-6-sol)'), ['plan', 'review']);
+  assert.deepStrictEqual(childStages('Pi Judge (gpt-6-sol)'), ['judge']);
 
   await honeycomb.close();
   await openrouter.close();

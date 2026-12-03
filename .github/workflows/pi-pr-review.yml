@@ -984,12 +984,10 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: "${{ inputs.runner-label }}"
     timeout-minutes: 15
-    # contents: read is for the action-repo checkout. actions: read is for the
-    # job-id lookup below, which fills cicd.pipeline.task.run.id from the runs
-    # API. No model, no PR write token.
+    # contents: read is for the action-repo checkout. A called workflow can't
+    # ask for more than its caller grants, so no actions: read.
     permissions:
       contents: read
-      actions: read
     steps:
       - name: Checkout action repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1030,23 +1028,6 @@ jobs:
           pattern: pi-judge-${{ inputs.pr-number }}-${{ github.run_id }}
           path: sessions
 
-      # cicd.pipeline.task.run.id has no built-in context value, so resolve each
-      # reviewer and judge job's numeric id from the runs API before span
-      # assembly. Never fail the run over it: the exporter degrades gracefully
-      # when the file is missing. A reusable-workflow job name is prefixed with
-      # the caller job (e.g. "Merged PR / Pi Review (gpt-6-sol)"), so select on
-      # the regex and key by the trailing name the exporter's taskRunId()
-      # lookup expects. One page is enough: this run holds a handful of jobs.
-      - name: Resolve job ids
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.name | test("Pi (Review|Judge) \\(")) | {(.name | split(" / ") | last): .id}] | add // {}' \
-            > job-ids.json
-          cat job-ids.json
-
       # Telemetry is best effort: a Honeycomb outage or bad key must never
       # fail the workflow run the review and judge already concluded.
       - name: Export trace to Honeycomb
@@ -1059,7 +1040,6 @@ jobs:
           PI_REVIEW_RESULT: ${{ needs.pi_review.result }}
           PI_JUDGE_RESULT: ${{ needs.pi_judge.result }}
           PI_SERVICE_VERSION: ${{ inputs.action-ref }}
-          PI_JOB_IDS_FILE: job-ids.json
         # The action-ref checkout defaults to the v1 tag, which does not carry
         # this PR's exporter yet; skip instead of failing the whole workflow.
         run: |
