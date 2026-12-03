@@ -984,6 +984,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: "${{ inputs.runner-label }}"
     timeout-minutes: 15
+    # Step-level continue-on-error doesn't cover a job timeout. This keeps a
+    # slow export from failing the caller's run.
+    continue-on-error: true
     # contents: read is for the action-repo checkout. A called workflow can't
     # ask for more than its caller grants, so no actions: read.
     permissions:
