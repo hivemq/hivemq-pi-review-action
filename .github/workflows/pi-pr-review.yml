@@ -27,6 +27,11 @@ on:
         required: false
         default: 'v1'
         type: string
+      fail-on:
+        description: 'Lowest finding severity that fails the "Pi gate" check: critical, high, medium or low. "none" publishes no check. Any other value needs checks: write from the caller.'
+        required: false
+        default: 'none'
+        type: string
     secrets:
       # Every model runs through OpenRouter. The other four are unused and
       # stay declared only because callers still pass them; an undeclared
@@ -62,12 +67,14 @@ jobs:
       judge-label: ${{ steps.parse.outputs.judge-label }}
       models-json: ${{ steps.parse.outputs.models-json }}
       merge-ref-available: ${{ steps.merge_ref.outputs.available }}
+      head-sha: ${{ steps.pr.outputs.head-sha }}
     steps:
       # Every trigger (label, /review comment, dispatch) funnels through here.
       # A fork PR would put untrusted content in front of jobs holding model API
       # keys, so refuse it before any of them start. A deleted fork has no head
       # repo and counts as a fork.
       - name: Reject fork PRs
+        id: pr
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
@@ -80,6 +87,7 @@ jobs:
             if (pr.head.repo?.full_name !== base) {
               core.setFailed(`PR #${pr.number} comes from ${pr.head.repo?.full_name ?? 'a deleted fork'}, not ${base}. Pi does not review fork PRs.`);
             }
+            core.setOutput('head-sha', pr.head.sha);
 
       - name: Parse model config
         id: parse
@@ -559,6 +567,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    outputs:
+      merge-ref-available: ${{ steps.merge_probe.outputs.available }}
     steps:
       - name: Re-check merge ref
         id: merge_probe
@@ -764,7 +774,7 @@ jobs:
             judge-input.md
           if-no-files-found: ignore
 
-  # The only job with a write token. It runs no model, holds no API keys, and
+  # The only job that writes to the PR. It runs no model, holds no API keys, and
   # never checks out the PR; it treats the judge's review as data and posts it.
   pi_post:
     name: Pi Post
@@ -881,3 +891,56 @@ jobs:
                 body,
               });
             }
+
+  # Not named "Pi gate": a skipped job reports success and would satisfy the
+  # required check. No permissions block either: asking for checks: write here
+  # would reject every caller that does not grant it, even with fail-on unset.
+  pi_gate:
+    name: Publish gate
+    needs: [setup, pi_judge]
+    # 'false' means the PR merged or closed before the judge could review it.
+    if: ${{ !cancelled() && inputs.fail-on != 'none' && needs.pi_judge.result != 'skipped' && needs.pi_judge.outputs.merge-ref-available != 'false' }}
+    runs-on: "${{ inputs.runner-label }}"
+    timeout-minutes: 15
+    steps:
+      - name: Checkout action repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: hivemq/hivemq-pi-review-action
+          ref: ${{ inputs.action-ref }}
+          path: .pi-review-action
+          persist-credentials: false
+
+      # runner.temp is emptied for every job, so no earlier review can leak in.
+      - name: Download judge output
+        if: ${{ needs.pi_judge.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pi-judge-${{ inputs.pr-number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/judge
+
+      - name: Publish Pi gate check
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          FAIL_ON: ${{ inputs.fail-on }}
+          HEAD_SHA: ${{ needs.setup.outputs.head-sha }}
+        with:
+          script: |
+            let result;
+            try {
+              const { gate } = require('./.pi-review-action/review-contract/gate.js');
+              result = gate(`${process.env.RUNNER_TEMP}/judge/pi-judge-review.json`, process.env.FAIL_ON);
+            } catch (e) {
+              result = { conclusion: 'failure', summary: 'Could not load the gate script; check action-ref.' };
+            }
+            core.info(`${result.conclusion} on ${process.env.HEAD_SHA}`);
+            await github.rest.checks.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: 'Pi gate',
+              head_sha: process.env.HEAD_SHA,
+              status: 'completed',
+              conclusion: result.conclusion,
+              output: { title: `Pi review (fail-on: ${process.env.FAIL_ON})`, summary: result.summary },
+            });
