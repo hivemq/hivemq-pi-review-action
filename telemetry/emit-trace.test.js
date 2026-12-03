@@ -323,6 +323,53 @@ test('keeps each chat under its own agent when two agents share a name', async (
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('counts both attempts of a retried call and one copy of a repeated generation', async () => {
+  const honeycomb = await startCaptureServer();
+  const openrouter = await startOpenRouterServer({ 'gen-billed': 0.00123, 'gen-judge': 0.00077, 'gen-judge-retry': 0.0005 });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-'));
+  writeFixtureSessions(root);
+  const judgeStage = path.join(root, 'sessions', 'pi-judge-17-42', 'pi-sessions', 'judge');
+  // pi-run.sh retries with the same session dir, so the retry adds a second
+  // session file with a new generation.
+  writeSession(judgeStage, '3_judge_retry.jsonl', [
+    { type: 'session', version: 3, id: 'judge-retry-s', timestamp: '2026-01-01T00:03:00.000Z', cwd: '/w' },
+    assistantEntries({
+      id: 'j3', parentId: null, timestamp: '2026-01-01T00:03:20.000Z',
+      model: 'anthropic/claude-opus-5.5', responseId: 'gen-judge-retry',
+      usageCost: { input: 0.0002, output: 0.0002, cacheRead: 0, cacheWrite: 0, total: 0.0004 },
+    }),
+  ]);
+  // A file that repeats an earlier generation adds no cost.
+  writeSession(judgeStage, '4_judge_copy.jsonl', [
+    { type: 'session', version: 3, id: 'judge-copy-s', timestamp: '2026-01-01T00:04:00.000Z', cwd: '/w' },
+    assistantEntries({
+      id: 'j4', parentId: null, timestamp: '2026-01-01T00:04:20.000Z',
+      model: 'anthropic/claude-opus-5.5', responseId: 'gen-judge',
+      usageCost: { input: 0.0003, output: 0.0003, cacheRead: 0, cacheWrite: 0, total: 0.0006 },
+    }),
+  ]);
+
+  const result = await run(baseEnv({
+    honeycombUrl: `http://127.0.0.1:${honeycomb.port}/v1/traces`,
+    openrouterUrl: `http://127.0.0.1:${openrouter.port}/api/v1/generation`,
+    sessionsDir: path.join(root, 'sessions'),
+  }));
+  assert.strictEqual(result.status, 0, result.stderr);
+
+  const all = spansOf(honeycomb.bodies[0]);
+  const chats = all.filter((s) => s.span.name === 'chat').map((c) => attrMap(c.span));
+  assert.deepStrictEqual(
+    chats.map((m) => m['gen_ai.response.id']).sort(),
+    ['gen-billed', 'gen-judge', 'gen-judge-retry', 'gen-missing'],
+  );
+  const rootAttrs = attrMap(all.find((s) => s.span.name === 'invoke_workflow').span);
+  assert.ok(Math.abs(rootAttrs['pi_review.cost.total_usd'] - 0.0028) < 1e-12, String(rootAttrs['pi_review.cost.total_usd']));
+
+  await honeycomb.close();
+  await openrouter.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('records no prompt, output or tool text on any span', async () => {
   const honeycomb = await startCaptureServer();
   const openrouter = await startOpenRouterServer({});

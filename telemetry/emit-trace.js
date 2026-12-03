@@ -133,8 +133,11 @@ function chatSpansFromSession(entries, { agent, stage }) {
   return spans;
 }
 
+// A retry writes a new session with new generations, and OpenRouter bills
+// both attempts, so both stay. The same responseId twice is one call.
 function collectChatSpans(agents) {
   const spans = [];
+  const seenResponseIds = new Set();
   for (const agentInfo of agents) {
     for (const name of fs.readdirSync(agentInfo.root, { withFileTypes: true })) {
       if (!name.isDirectory()) continue;
@@ -145,8 +148,14 @@ function collectChatSpans(agents) {
         const chats = chatSpansFromSession(entries, { agent: agentInfo.agent, stage: name.name });
         // The judge label can equal a reviewer's. Tie each chat to its agent
         // tree, not its name.
-        for (const chat of chats) chat.owner = agentInfo;
-        spans.push(...chats);
+        for (const chat of chats) {
+          if (chat.responseId) {
+            if (seenResponseIds.has(chat.responseId)) continue;
+            seenResponseIds.add(chat.responseId);
+          }
+          chat.owner = agentInfo;
+          spans.push(chat);
+        }
       }
     }
   }
@@ -208,8 +217,12 @@ async function fetchGenerationCost(id, apiKey, { url, retries, retryDelayMs }) {
   }
 }
 
+// Each unresolved lookup waits about 30s on retries, so run them in parallel to
+// stay well inside the telemetry job's timeout.
+const LOOKUP_CONCURRENCY = 8;
+
 async function resolveBilledCosts(chatSpans, { apiKey, url, retries, retryDelayMs }) {
-  for (const span of chatSpans) {
+  const resolveOne = async (span) => {
     let cost = null;
     if (apiKey && span.responseId) {
       cost = await fetchGenerationCost(span.responseId, apiKey, { url, retries, retryDelayMs });
@@ -221,7 +234,12 @@ async function resolveBilledCosts(chatSpans, { apiKey, url, retries, retryDelayM
       span.source = 'catalog';
       span.billedUsd = span.catalogUsd;
     }
-  }
+  };
+  let next = 0;
+  const worker = async () => {
+    while (next < chatSpans.length) await resolveOne(chatSpans[next++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(LOOKUP_CONCURRENCY, chatSpans.length) }, worker));
 }
 
 // ---------------------------------------------------------------------------
