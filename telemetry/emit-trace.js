@@ -142,7 +142,11 @@ function collectChatSpans(agents) {
       for (const file of fs.readdirSync(stageDir)) {
         if (!file.endsWith('.jsonl')) continue;
         const entries = parseSessionFile(path.join(stageDir, file));
-        spans.push(...chatSpansFromSession(entries, { agent: agentInfo.agent, stage: name.name }));
+        const chats = chatSpansFromSession(entries, { agent: agentInfo.agent, stage: name.name });
+        // The judge label can equal a reviewer's. Tie each chat to its agent
+        // tree, not its name.
+        for (const chat of chats) chat.owner = agentInfo;
+        spans.push(...chats);
       }
     }
   }
@@ -303,16 +307,7 @@ function buildSpan({ traceId, parentSpanId, name, startMs, endMs, attributes }) 
   };
 }
 
-// Job ids come from the Actions runs API, resolved by the telemetry job before
-// span assembly: `cicd.pipeline.task.run.id` has no built-in context value.
-function taskRunId(jobIds, agentInfo) {
-  if (!jobIds) return null;
-  const prefix = agentInfo.job === 'pi_judge' ? 'Pi Judge' : 'Pi Review';
-  const id = jobIds[`${prefix} (${agentInfo.agent})`];
-  return Number.isFinite(id) ? id : null;
-}
-
-function buildSpans({ traceId, env, chatSpans, agents, findingsCount, jobIds }) {
+function buildSpans({ traceId, env, chatSpans, agents, findingsCount }) {
   const configs = [...new Set(chatSpans.map((c) => `${c.provider}/${c.model}`))].sort();
   const totalUsd = chatSpans.reduce((sum, c) => sum + (c.billedUsd || 0), 0);
   const results = [env.PI_REVIEW_RESULT, env.PI_JUDGE_RESULT].filter(Boolean);
@@ -340,10 +335,9 @@ function buildSpans({ traceId, env, chatSpans, agents, findingsCount, jobIds }) 
 
   const spans = [root];
   for (const agentInfo of agents) {
-    const agentChats = chatSpans.filter((c) => c.agent === agentInfo.agent);
+    const agentChats = chatSpans.filter((c) => c.owner === agentInfo);
     if (!agentChats.length) continue;
     const taskName = `${agentInfo.job === 'pi_judge' ? 'Pi Judge' : 'Pi Review'} (${agentInfo.agent})`;
-    const runId = taskRunId(jobIds, agentInfo);
     const agentSpan = buildSpan({
       traceId,
       parentSpanId: root.spanId,
@@ -355,7 +349,6 @@ function buildSpans({ traceId, env, chatSpans, agents, findingsCount, jobIds }) 
         s('gen_ai.agent.name', agentInfo.agent),
         s('pi_review.agent', agentInfo.agent),
         s('cicd.pipeline.task.name', taskName),
-        runId != null ? i('cicd.pipeline.task.run.id', runId) : null,
         ...sharedAttributes(env, [...new Set(agentChats.map((c) => `${c.provider}/${c.model}`))].sort().join(',')),
       ]),
     });
@@ -431,15 +424,6 @@ async function main(env = process.env) {
     retryDelayMs: Number(env.PI_GENERATION_RETRY_DELAY_MS || DEFAULT_GENERATION_RETRY_DELAY_MS),
   });
 
-  let jobIds = null;
-  if (env.PI_JOB_IDS_FILE) {
-    try {
-      jobIds = JSON.parse(fs.readFileSync(env.PI_JOB_IDS_FILE, 'utf8'));
-    } catch {
-      // Without the job ids the invoke_agent spans just omit the task run id.
-    }
-  }
-
   const traceId = crypto.randomBytes(16).toString('hex');
   const { spans } = buildSpans({
     traceId,
@@ -447,7 +431,6 @@ async function main(env = process.env) {
     chatSpans,
     agents,
     findingsCount: countFindings(env.PI_SESSIONS_DIR || 'sessions'),
-    jobIds,
   });
 
   // Export is best effort: a Honeycomb outage or a bad key must never fail
