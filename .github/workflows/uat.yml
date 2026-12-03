@@ -57,6 +57,7 @@ jobs:
     with:
       pr-number: ${{ fromJSON(needs.find_merged_pr.outputs.number) }}
       runner-label: ubuntu-latest
+      fail-on: high
 
   assert_merged_pr_skipped:
     name: Assert merged PR skipped cleanly
@@ -98,6 +99,7 @@ jobs:
           expect "Pi Review" skipped
           expect "Pi Judge" skipped
           expect "Pi Post" skipped
+          expect "Publish gate" skipped
 
           if [ "$CALL_RESULT" != "success" ]; then
             echo "::error::pi-pr-review.yml concluded '$CALL_RESULT', want 'success'."

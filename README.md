@@ -109,6 +109,7 @@ job only what it needs:
 | `pi_review` | yes          | yes            | no          |
 | `pi_judge`  | yes          | yes            | no          |
 | `pi_post`   | no (JSON review only) | no    | yes         |
+| `pi_gate`   | no (JSON review only) | no    | all the caller grants |
 
 - **Fork PRs are refused.** `setup` fails when the PR head is not in the base
   repository, whatever the trigger. A fork PR is content from someone without
@@ -123,8 +124,9 @@ job only what it needs:
 - **API keys are still visible to the model jobs.** Use keys with a spend limit,
   and prefer ephemeral runners. A persistent self-hosted runner keeps state
   between jobs.
-- **Injected text can still shape the review's wording.** It cannot reach the
-  token or the keys through `pi_post`.
+- **Injected text can still shape the review's wording.** With `fail-on` set, it
+  can also shape the `Pi gate` result. It cannot reach the token or the keys
+  through `pi_post` or `pi_gate`.
 
 ## Composite Action Inputs
 
@@ -149,6 +151,31 @@ job only what it needs:
 | `comment-style` | `string`  | no       | `global` | `global` for a single PR comment, `inline` for line-level review comments |
 | `runner-label`  | `string`  | no       | `pi`     | Runner label for review/judge jobs                     |
 | `action-ref`    | `string`  | no       | `v1`     | Git ref of this action to check out for prompt files   |
+| `fail-on`       | `string`  | no       | `none`   | Lowest severity that fails the `Pi gate` check: `critical`, `high`, `medium` or `low`. `none` publishes no check |
+
+## Pi gate
+
+Set `fail-on` to publish a check run named `Pi gate` on the PR's head commit. A ruleset can require that check. It fails
+when the review has a finding at that severity or above, or when the judge produced no review. A run that does not
+review the PR publishes nothing, so the last result stands. Each new commit needs its own review.
+
+The calling job must also grant `checks: write`:
+
+```yaml
+  review:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      checks: write
+    uses: hivemq/hivemq-pi-review-action/.github/workflows/pi-pr-review.yml@v1
+    with:
+      pr-number: ...
+      fail-on: high
+```
+
+The job that publishes the check holds every permission the caller grants. A fixed `checks: write` request in the
+workflow would break callers that do not use the gate. Grant only the permissions shown here.
 
 ## Comment Styles
 
