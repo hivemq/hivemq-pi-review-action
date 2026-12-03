@@ -347,6 +347,39 @@ test('exits zero as a no-op when there are no sessions', async () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('exits zero when the Honeycomb export fails', async () => {
+  const bodies = [];
+  const server = http.createServer((req, res) => {
+    let data = '';
+    req.on('data', (c) => { data += c; });
+    req.on('end', () => {
+      bodies.push(JSON.parse(data));
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end('{"error":"overloaded"}');
+    });
+  });
+  const port = await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
+  server.unref();
+
+  const openrouter = await startOpenRouterServer({ 'gen-billed': 0.00123, 'gen-judge': 0.00077 });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-'));
+  writeFixtureSessions(root);
+
+  const env = baseEnv({
+    honeycombUrl: `http://127.0.0.1:${port}/v1/traces`,
+    openrouterUrl: `http://127.0.0.1:${openrouter.port}/api/v1/generation`,
+    sessionsDir: path.join(root, 'sessions'),
+  });
+  const result = await run(env);
+  assert.strictEqual(result.status, 0, result.stderr);
+  assert.strictEqual(bodies.length, 1);
+  assert.ok(result.stderr.includes('Honeycomb export failed'), result.stderr);
+
+  await server.close();
+  await openrouter.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('exits zero as a no-op when the Honeycomb key is unset', async () => {
   const honeycomb = await startCaptureServer();
   const openrouter = await startOpenRouterServer({});
