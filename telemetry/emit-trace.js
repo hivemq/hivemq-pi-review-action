@@ -17,7 +17,8 @@
 // The exporter records no prompt, output or tool text: `gen_ai.input.messages`
 // and `gen_ai.output.messages` stay unset, and only model ids, usage and cost
 // attributes are attached. It exits zero as a no-op when there are no sessions
-// or the Honeycomb key is unset, so runs without sessions conclude success.
+// or the Honeycomb key is unset, and an export failure is also non-fatal —
+// telemetry is best effort and must never fail the review run it reports on.
 //
 // OTLP/JSON is POSTed over HTTP with Node built-ins only — the action ships no
 // runtime dependencies.
@@ -449,7 +450,14 @@ async function main(env = process.env) {
     jobIds,
   });
 
-  await exportTrace(buildOtlpDocument({ env, spans }), env);
+  // Export is best effort: a Honeycomb outage or a bad key must never fail
+  // the workflow run the review and judge already concluded successfully.
+  try {
+    await exportTrace(buildOtlpDocument({ env, spans }), env);
+  } catch (err) {
+    console.error(err && err.stack || err);
+    return 0;
+  }
   console.log(`Exported ${spans.length} spans (${chatSpans.length} model calls) to Honeycomb.`);
   return 0;
 }
