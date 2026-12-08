@@ -27,7 +27,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const DEFAULT_HONEYCOMB_URL = 'https://api.honeycomb.io/v1/traces';
+// The hivemq Honeycomb team lives in EU1, and its keys fail on the US host.
+const DEFAULT_HONEYCOMB_URL = 'https://api.eu1.honeycomb.io/v1/traces';
 const DEFAULT_OPENROUTER_URL = 'https://openrouter.ai/api/v1/generation';
 const DEFAULT_GENERATION_RETRIES = 4;
 const DEFAULT_GENERATION_RETRY_DELAY_MS = 2000;
