@@ -32,6 +32,11 @@ on:
         required: false
         default: 'none'
         type: string
+      honeycomb-url:
+        description: 'Honeycomb OTLP traces endpoint for the telemetry export. A US1 team sets https://api.honeycomb.io/v1/traces.'
+        required: false
+        default: 'https://api.eu1.honeycomb.io/v1/traces'
+        type: string
     secrets:
       # Every model runs through OpenRouter. PI_HONEYCOMB_API_KEY feeds the
       # telemetry post job's OTLP export. The other four are unused and
@@ -1039,6 +1044,7 @@ jobs:
         continue-on-error: true
         env:
           PI_HONEYCOMB_API_KEY: ${{ secrets.PI_HONEYCOMB_API_KEY }}
+          PI_HONEYCOMB_URL: ${{ inputs.honeycomb-url }}
           PI_OPENROUTER_API_KEY: ${{ secrets.PI_OPENROUTER_API_KEY }}
           PI_SESSIONS_DIR: sessions
           PI_PR_NUMBER: ${{ inputs.pr-number }}
