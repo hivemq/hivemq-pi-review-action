@@ -168,6 +168,7 @@ job only what it needs:
 | `runner-label`  | `string`  | no       | `pi`     | Runner label for review/judge jobs                     |
 | `action-ref`    | `string`  | no       | `v1`     | Git ref of this action to check out for prompt files   |
 | `fail-on`       | `string`  | no       | `none`   | Lowest severity that fails the `Pi gate` check: `critical`, `high`, `medium` or `low`. `none` publishes no check |
+| `honeycomb-url` | `string`  | no       | `https://api.eu1.honeycomb.io/v1/traces` | Honeycomb OTLP traces endpoint. A US1 team sets `https://api.honeycomb.io/v1/traces` |
 
 ## Pi gate
 
