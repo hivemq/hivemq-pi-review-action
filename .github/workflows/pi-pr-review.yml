@@ -810,16 +810,17 @@ jobs:
 
   # The only job that writes to the PR. It runs no model, holds no API keys, and
   # never checks out the PR; it treats the judge's review as data and posts it.
+  # No permissions block, like pi_gate: GitHub rejects the whole call when any
+  # job asks for more than the caller grants, even a skipped one. So asking for
+  # write here would force write on callers that set post-comment: false. The
+  # job inherits the caller's grant, which must include issues and pull-requests
+  # write when it posts.
   pi_post:
     name: Pi Post
     needs: [pi_judge]
     if: ${{ !cancelled() && needs.pi_judge.result == 'success' && inputs.post-comment }}
     runs-on: "${{ inputs.runner-label }}"
     timeout-minutes: 15
-    permissions:
-      contents: read
-      pull-requests: write
-      issues: write
     steps:
       - name: Checkout action repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -827,6 +828,7 @@ jobs:
           repository: hivemq/hivemq-pi-review-action
           ref: ${{ inputs.action-ref }}
           path: .pi-review-action
+          persist-credentials: false
 
       - name: Check for Node.js
         id: deps
