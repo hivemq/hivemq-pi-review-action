@@ -104,45 +104,27 @@ jobs:
           PI_REVIEW_MODELS: ${{ vars.PI_REVIEW_MODELS }}
         with:
           script: |
-            // `routing` pins the BYOK/first-party endpoint first with one
-            // explicit fallback; `allow_fallbacks: false` closes the list. No
-            // entry needs `max-tokens`: pi's catalog matches every pinned
-            // endpoint here.
-            const defaultConfig = {
-              review: [
-                { model: 'openrouter/openai/gpt-6-sol', thinking: 'medium', label: 'gpt-6-sol',
-                  routing: { order: ['openai', 'azure'], allow_fallbacks: false } },
-                { model: 'openrouter/anthropic/claude-opus-5.5', thinking: 'medium', label: 'claude-opus-5.5',
-                  routing: { order: ['anthropic', 'amazon-bedrock'], allow_fallbacks: false } },
-                // `max` is GLM's ceiling on this route; it has no `xhigh`. pi's catalog
-                // asks for 943718 output tokens, above both providers' 131072 cap, so
-                // OpenRouter filters them out and 404s.
-                { model: 'openrouter/z-ai/glm-5.3-flash', thinking: 'max', label: 'glm-5.3-flash',
-                  routing: { order: ['baseten', 'z-ai'], allow_fallbacks: false }, 'max-tokens': 131072 },
-              ],
-              // Routing must match reviewer 1: models.json holds one entry per model.
-              judge: { model: 'openrouter/openai/gpt-6-sol', thinking: 'medium',
-                routing: { order: ['openai', 'azure'], allow_fallbacks: false } },
-            };
-
             // The judge has no required label, so name it after the model's last
             // path segment: openrouter/z-ai/glm-5.3-flash -> glm-5.3-flash.
             const judgeLabel = (judge) => judge.label || judge.model.split('/').pop();
 
-            // The defaults carry `routing` too, so they take the same path as a
-            // repo override rather than short-circuiting past the overlay build.
-            const raw = process.env.PI_REVIEW_MODELS;
-            let config;
+            // No built-in models: each repo names its own, so a repo never runs
+            // models it did not choose.
+            const raw = (process.env.PI_REVIEW_MODELS ?? '').trim();
             if (!raw) {
-              core.warning('PI_REVIEW_MODELS is not set — using defaults');
-              config = defaultConfig;
-            } else {
-              try {
-                config = JSON.parse(raw);
-              } catch (e) {
-                core.setFailed(`PI_REVIEW_MODELS is not valid JSON: ${e.message}`);
-                return;
-              }
+              core.setFailed(
+                'PI_REVIEW_MODELS is not set. Set it as a repository variable; HiveMQ repos '
+                + 'declare it in hivemq/github (models/@hivemq/github/actions/variables/). '
+                + 'See this action\'s README for the format.',
+              );
+              return;
+            }
+            let config;
+            try {
+              config = JSON.parse(raw);
+            } catch (e) {
+              core.setFailed(`PI_REVIEW_MODELS is not valid JSON: ${e.message}`);
+              return;
             }
 
             if (!Array.isArray(config.review) || config.review.length === 0) {
