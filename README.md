@@ -237,8 +237,9 @@ Drop them from your `secrets:` block.
 
 ## Model Configuration
 
-The review and judge models are configured via the `PI_REVIEW_MODELS` repository or organization variable. If not set,
-the following defaults are used:
+The review and judge models come from the `PI_REVIEW_MODELS` repository or organization variable. It is required: the
+action has no built-in models and fails if the variable is unset or empty. HiveMQ repos declare it in `hivemq/github`
+(`models/@hivemq/github/actions/variables/`). An example:
 
 ```json
 {

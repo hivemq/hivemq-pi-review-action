@@ -63,10 +63,32 @@ const GLM_CONFIG = {
   },
 };
 
-// The defaults themselves pin OpenRouter routing, so an unset variable has to
-// take the same overlay path as a repo override, not short-circuit past it.
-test('builds the default overlay and a routing-free matrix when unset', () => {
-  const { outputs, failed } = run(undefined);
+// The action's former built-in default: three routed reviewers, and a judge
+// that is the same model as reviewer 1.
+const ROUTED_CONFIG = {
+  review: [
+    { model: 'openrouter/openai/gpt-6-sol', thinking: 'medium', label: 'gpt-6-sol',
+      routing: { order: ['openai', 'azure'], allow_fallbacks: false } },
+    { model: 'openrouter/anthropic/claude-opus-5.5', thinking: 'medium', label: 'claude-opus-5.5',
+      routing: { order: ['anthropic', 'amazon-bedrock'], allow_fallbacks: false } },
+    { model: 'openrouter/z-ai/glm-5.3-flash', thinking: 'max', label: 'glm-5.3-flash',
+      routing: { order: ['baseten', 'z-ai'], allow_fallbacks: false }, 'max-tokens': 131072 },
+  ],
+  judge: { model: 'openrouter/openai/gpt-6-sol', thinking: 'medium',
+    routing: { order: ['openai', 'azure'], allow_fallbacks: false } },
+};
+
+test('fails clearly when PI_REVIEW_MODELS is unset or empty', () => {
+  for (const raw of [undefined, '', '  ']) {
+    const { outputs, failed } = run(raw);
+    assert.match(failed ?? '', /PI_REVIEW_MODELS is not set/);
+    assert.match(failed, /hivemq\/github/);
+    assert.deepStrictEqual(outputs, {});
+  }
+});
+
+test('builds the routing overlay and a routing-free matrix', () => {
+  const { outputs, failed } = run(JSON.stringify(ROUTED_CONFIG));
   assert.strictEqual(failed, null);
 
   const matrix = JSON.parse(outputs['review-matrix']);
@@ -181,7 +203,7 @@ test('strips routing from the review matrix but keeps the model untouched', () =
 
 test('labels the judge by the model\'s last path segment, or an explicit label', () => {
   assert.strictEqual(run(JSON.stringify(GLM_CONFIG)).outputs['judge-label'], 'glm-5.3-flash');
-  assert.strictEqual(run(undefined).outputs['judge-label'], 'gpt-6-sol');
+  assert.strictEqual(run(JSON.stringify(ROUTED_CONFIG)).outputs['judge-label'], 'gpt-6-sol');
 
   const labelled = run(JSON.stringify({
     review: [{ model: 'openai/gpt-5.6-sol', label: 'gpt-5.6-sol' }],
