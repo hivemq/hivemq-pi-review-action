@@ -274,10 +274,11 @@ catalog advertises:
 other three fields patch an existing catalog entry, and pi drops such a patch for an unknown model without warning,
 resolving it against the provider default's metadata instead — wrong context window, and no routing. `define` instead
 supplies the catalog fields itself (`reasoning`, `thinkingLevelMap`, `contextWindow`, `cost`, ...); `api` and `baseUrl`
-are inherited from OpenRouter's other models. `routing`, `max-tokens` and `compat` still apply on top:
+are inherited from OpenRouter's other models. `routing`, `max-tokens` and `compat` still apply on top. In this example,
+pi 0.99.2's catalog carries `deepseek-v4.1-flash` but not its dated snapshot `deepseek-v4.1-flash-1017`:
 
 ```json
-{ "model": "openrouter/deepseek/deepseek-v4.1-flash", "thinking": "xhigh", "label": "deepseek-v4.1-flash",
+{ "model": "openrouter/deepseek/deepseek-v4.1-flash-1017", "thinking": "xhigh", "label": "deepseek-v4.1-flash-1017",
   "routing": { "order": ["deepseek", "novita"], "allow_fallbacks": false }, "max-tokens": 384000,
   "define": { "reasoning": true, "contextWindow": 1048576,
     "thinkingLevelMap": { "off": "none", "high": "high", "xhigh": "xhigh" } } }

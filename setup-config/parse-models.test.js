@@ -251,7 +251,7 @@ test('fails when routing is set on a non-openrouter model', () => {
 test('define emits a full models entry instead of an override', () => {
   const { outputs, failed } = run(JSON.stringify({
     review: [{
-      model: 'openrouter/deepseek/deepseek-v4.1-flash',
+      model: 'openrouter/deepseek/deepseek-v4.1-flash-1017',
       label: 'ds41',
       thinking: 'xhigh',
       routing: { order: ['deepseek', 'novita'], allow_fallbacks: false },
@@ -269,7 +269,7 @@ test('define emits a full models entry instead of an override', () => {
   const openrouter = JSON.parse(outputs['models-json']).providers.openrouter;
   assert.ok(!openrouter.modelOverrides, 'a defined model must not also emit an override');
   assert.deepStrictEqual(openrouter.models, [{
-    id: 'deepseek/deepseek-v4.1-flash',
+    id: 'deepseek/deepseek-v4.1-flash-1017',
     reasoning: true,
     contextWindow: 1048576,
     thinkingLevelMap: { off: 'none', high: 'high', xhigh: 'xhigh' },
@@ -285,14 +285,14 @@ test('define emits a full models entry instead of an override', () => {
 test('defined and catalog models coexist in one overlay', () => {
   const { outputs, failed } = run(JSON.stringify({
     review: [
-      { model: 'openrouter/deepseek/deepseek-v4.1-flash', label: 'ds41', define: { reasoning: true } },
+      { model: 'openrouter/deepseek/deepseek-v4.1-flash-1017', label: 'ds41', define: { reasoning: true } },
       { model: 'openrouter/z-ai/glm-5.3-flash', label: 'glm', routing: { order: ['baseten'] } },
     ],
     judge: { model: 'openai/gpt-5.6-sol' },
   }));
   assert.strictEqual(failed, null);
   const openrouter = JSON.parse(outputs['models-json']).providers.openrouter;
-  assert.deepStrictEqual(openrouter.models, [{ id: 'deepseek/deepseek-v4.1-flash', reasoning: true }]);
+  assert.deepStrictEqual(openrouter.models, [{ id: 'deepseek/deepseek-v4.1-flash-1017', reasoning: true }]);
   assert.deepStrictEqual(Object.keys(openrouter.modelOverrides), ['z-ai/glm-5.3-flash']);
 });
 
@@ -306,8 +306,8 @@ test('fails when define is set on a non-openrouter model', () => {
 
 test('fails when the same model disagrees on define', () => {
   const { failed } = run(JSON.stringify({
-    review: [{ model: 'openrouter/deepseek/deepseek-v4.1-flash', label: 'ds41', define: { contextWindow: 1048576 } }],
-    judge: { model: 'openrouter/deepseek/deepseek-v4.1-flash', define: { contextWindow: 262144 } },
+    review: [{ model: 'openrouter/deepseek/deepseek-v4.1-flash-1017', label: 'ds41', define: { contextWindow: 1048576 } }],
+    judge: { model: 'openrouter/deepseek/deepseek-v4.1-flash-1017', define: { contextWindow: 262144 } },
   }));
   assert.match(failed ?? '', /conflicting/);
 });
