@@ -52,6 +52,16 @@ test('a lined finding does not keep a file-level thread open', () => {
   assert.deepEqual(partitionThreads([thread('file', { line: null })], issues).resolve.map((t) => t.id), ['file']);
 });
 
+test('an off-diff lined finding posted as a file-level comment stays open across two runs', () => {
+  const issue = { file: 'main.tf', line: 40, endLine: 42, severity: 'high', description: 'x' };
+  const posted = thread('off-diff', { line: null, body: '**[high]** `main.tf:40-42` — x\n\n<!-- pi-judge -->', reviewBody: '' });
+  const { resolve, keepOpen, fresh } = partitionThreads([posted], [{ ...issue, description: 'reworded' }]);
+  assert.deepEqual(resolve, []);
+  assert.deepEqual(keepOpen.map((x) => x.id), ['off-diff']);
+  assert.deepEqual(fresh, []);
+  assert.deepEqual(partitionThreads([posted], [{ ...issue, line: 90, endLine: 90 }]).resolve.map((x) => x.id), ['off-diff']);
+});
+
 test('leaves threads without the pi-judge marker untouched', () => {
   const threads = [
     thread('human', { author: 'User', reviewBody: 'lgtm' }),

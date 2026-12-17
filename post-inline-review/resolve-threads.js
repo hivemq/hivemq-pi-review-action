@@ -13,9 +13,14 @@ function isAuthored(thread) {
 
 // An outdated thread loses its current line, so fall back to the original.
 // shortcut: line numbers that shifted between heads read as a fixed finding; upgrade to content matching if wrong resolves show up.
+// A file-level thread has no line, but an off-diff finding posted as one records
+// its `path:start-end` ref in the body (render.js formatFileLevelBody).
 function threadRange(thread) {
   const line = thread.line ?? thread.originalLine;
-  if (line == null) return null;
+  if (line == null) {
+    const ref = thread.comments.nodes[0]?.body?.match(/^\*\*\[\w+\]\*\* `[^`]*:(\d+)(?:-(\d+))?`/);
+    return ref ? [Number(ref[1]), Number(ref[2] ?? ref[1])] : null;
+  }
   return [thread.startLine ?? thread.originalStartLine ?? line, line];
 }
 
