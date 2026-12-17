@@ -120,10 +120,10 @@ runs:
             }
           }
 
-          // Superseding must still run when nothing new is posted, otherwise an
-          // older summary stays visible after a clean review.
-          if (comments.length === 0 && questions.length === 0) {
-            core.info('No new inline comments or questions to post.');
+          // Superseding must still run on a clean review, otherwise an older
+          // summary stays visible.
+          if (review.issues.length === 0 && questions.length === 0) {
+            core.info('No findings or questions to post.');
             writeCounts();
             return;
           }
@@ -137,11 +137,13 @@ runs:
           // Drop findings on files outside the net PR delta before anything is
           // posted or counted. The reviewer's full-history checkout lets it
           // report on stale/intermediate blobs. See PLT-1355.
-          const { kept, dropped } = filterToChangedFiles(comments, files);
+          // The summary counts every current finding; only fresh ones get new comments.
+          const { kept: current, dropped } = filterToChangedFiles(toComments(review), files);
           for (const d of dropped) {
             core.warning(`Dropping finding outside PR delta: ${d.path}:${d.line} [${d.severity}]`);
           }
-          if (kept.length === 0 && questions.length === 0) {
+          const { kept } = filterToChangedFiles(comments, files);
+          if (current.length === 0 && questions.length === 0) {
             core.info('No findings within the PR delta and no questions to post.');
             writeCounts();
             return;
@@ -168,8 +170,8 @@ runs:
           // --- Assemble review body ---
 
           let reviewBody = '<!-- pi-judge -->\n';
-          if (kept.length > 0) {
-            reviewBody += `${severityCounts(kept)}\n\n${kept.length} findings. See inline review comments for details.\n`;
+          if (current.length > 0) {
+            reviewBody += `${severityCounts(current)}\n\n${current.length} findings. See inline review comments for details.\n`;
           } else {
             reviewBody += 'No actionable findings.\n';
           }
