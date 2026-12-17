@@ -44,6 +44,57 @@ runs:
             q.source && q.source.length ? `${q.text} *(from: ${q.source.join(', ')})*` : q.text,
           );
 
+          // --- Resolve threads whose finding is gone ---
+
+          // Runs before the cleanup below, which deletes the comments that
+          // prove a thread is ours. Best effort, like that cleanup.
+          try {
+            const { partitionThreads } = require(`${process.env.ACTION_PATH}/resolve-threads.js`);
+            const threads = [];
+            let after = null;
+            do {
+              const { repository } = await github.graphql(`
+                query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+                  repository(owner: $owner, name: $repo) {
+                    pullRequest(number: $number) {
+                      reviewThreads(first: 100, after: $after) {
+                        pageInfo { hasNextPage endCursor }
+                        nodes {
+                          id isResolved path line startLine originalLine originalStartLine
+                          comments(first: 1) {
+                            nodes { body author { __typename } pullRequestReview { body } }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              `, { owner, repo, number: pull_number, after });
+              const page = repository.pullRequest.reviewThreads;
+              threads.push(...page.nodes);
+              after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+            } while (after);
+
+            const { resolve, keepOpen } = partitionThreads(threads, review.issues);
+            let resolved = 0;
+            for (const thread of resolve) {
+              try {
+                await github.graphql(`
+                  mutation($id: ID!) {
+                    resolveReviewThread(input: { threadId: $id }) { thread { isResolved } }
+                  }
+                `, { id: thread.id });
+                resolved++;
+                core.info(`Resolved thread ${thread.id} on ${thread.path}: finding no longer reported.`);
+              } catch (e) {
+                core.warning(`Could not resolve review thread ${thread.id}: ${e.message}`);
+              }
+            }
+            fs.writeFileSync('thread-resolution.json', JSON.stringify({ resolved, open: keepOpen.length }));
+          } catch (e) {
+            core.warning(`Could not resolve fixed review threads: ${e.message}`);
+          }
+
           // --- Clean up previous bot reviews ---
 
           const marker = '<!-- pi-judge -->';

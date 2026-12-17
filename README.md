@@ -37,6 +37,7 @@ from OpenRouter's generation lookup, tagged `pi_review.cost.source=billed`, or, 
 the lookup stays unresolved after the retry budget, pi's catalog estimate tagged
 `pi_review.cost.source=catalog`. The root span carries `pi_review.findings.count`
 and `pi_review.cost.total_usd`, the sum of the chat spans' `pi_review.cost.billed_usd`.
+On `inline` runs it also carries `pi_review.threads.resolved` and `pi_review.threads.open`.
 No prompt, output or tool text is ever exported. Without `PI_HONEYCOMB_API_KEY` the
 job is a no-op and the workflow still concludes success.
 
@@ -212,6 +213,8 @@ Posts findings as line-level review comments via the GitHub Pull Request Reviews
 - **Off-diff findings** (referencing lines outside the PR diff) are posted as file-level comments
 - **Questions** from the judge are included in the review body
 - A severity summary line (e.g. `1 critical · 2 high · 3 medium`) is shown in the review body
+- On re-runs, the action first resolves its own review threads whose finding (same path, overlapping lines) the new
+  review no longer reports, without posting a reply. It never touches threads it did not open
 - On re-runs, previous bot reviews are cleaned up (inline comments deleted, body replaced with a superseded notice)
 
 To opt in, pass `comment-style: inline` in the caller workflow:
