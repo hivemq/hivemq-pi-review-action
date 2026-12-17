@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { partitionThreads } = require('./resolve-threads.js');
+const { partitionThreads, resolveThreads } = require('./resolve-threads.js');
 
 // Shaped like a GraphQL `reviewThreads` node.
 function thread(id, { path = 'main.tf', line = 10, startLine = null, author = 'Bot', body = '**[high]** x', reviewBody = '<!-- pi-judge -->\nsummary', isResolved = false, replies = [] } = {}) {
@@ -105,4 +105,25 @@ test('a repeat run posts only findings without an open thread', () => {
 test('a finding whose earlier thread was resolved is posted again', () => {
   const issue = { file: 'main.tf', line: 10, severity: 'high', description: 'x' };
   assert.deepEqual(partitionThreads([thread('done', { isResolved: true })], [issue]).fresh, [issue]);
+});
+
+test('posts a different finding that overlaps an open thread', () => {
+  const changed = { file: 'main.tf', line: 9, endLine: 11, severity: 'high', description: 'new problem' };
+  const { keepOpen, fresh } = partitionThreads([thread('open', { line: 10, body: '**[high]** old problem' })], [changed]);
+  assert.deepEqual(keepOpen.map((x) => x.id), ['open']);
+  assert.deepEqual(fresh, [changed]);
+});
+
+test('does not repost a finding whose text is already in an open thread', () => {
+  const same = { file: 'main.tf', line: 10, endLine: 12, severity: 'high', description: 'old problem' };
+  const t = thread('open', { line: 10, startLine: 9, body: '**[high]** old problem\n\n**Fix:** y' });
+  assert.deepEqual(partitionThreads([t], [same]).fresh, []);
+});
+
+test('counts a thread that failed to resolve as open', async () => {
+  const counts = await resolveThreads(
+    { resolve: [thread('ok'), thread('fails')], keepOpen: [thread('kept')] },
+    async (t) => t.id === 'ok',
+  );
+  assert.deepEqual(counts, { resolved: 1, open: 2 });
 });

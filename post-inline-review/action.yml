@@ -49,7 +49,7 @@ runs:
           let fresh = review.issues;
           let counts = null;
           try {
-            const { partitionThreads } = require(`${process.env.ACTION_PATH}/resolve-threads.js`);
+            const { partitionThreads, resolveThreads } = require(`${process.env.ACTION_PATH}/resolve-threads.js`);
             const threads = [];
             let after = null;
             do {
@@ -75,23 +75,22 @@ runs:
               after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
             } while (after);
 
-            const { resolve, keepOpen, fresh: uncovered } = partitionThreads(threads, review.issues);
-            let resolved = 0;
-            for (const thread of resolve) {
+            const partition = partitionThreads(threads, review.issues);
+            counts = await resolveThreads(partition, async (thread) => {
               try {
                 await github.graphql(`
                   mutation($id: ID!) {
                     resolveReviewThread(input: { threadId: $id }) { thread { isResolved } }
                   }
                 `, { id: thread.id });
-                resolved++;
                 core.info(`Resolved thread ${thread.id} on ${thread.path}: finding no longer reported.`);
+                return true;
               } catch (e) {
                 core.warning(`Could not resolve review thread ${thread.id}: ${e.message}`);
+                return false;
               }
-            }
-            fresh = uncovered;
-            counts = { resolved, open: keepOpen.length };
+            });
+            fresh = partition.fresh;
           } catch (e) {
             core.warning(`Could not resolve fixed review threads: ${e.message}`);
           }

@@ -24,6 +24,12 @@ function issueRange(issue) {
   return [issue.line, issue.endLine || issue.line];
 }
 
+// Same finding text, so a different finding on overlapping lines still posts.
+function sameFinding(thread, issue) {
+  return matches(thread, issue) && thread.comments.nodes.some((c) => c.author?.__typename === 'Bot'
+    && c.body?.includes(issue.description));
+}
+
 // A whole-file thread or finding matches anything on the same path.
 function matches(thread, issue) {
   if (thread.path !== normalizePath(issue.file)) return false;
@@ -34,7 +40,7 @@ function matches(thread, issue) {
 
 // Splits the action's own unresolved threads into those whose finding the
 // current review no longer reports (resolve) and those it still does (keepOpen).
-// fresh holds the issues no open thread covers yet, so a re-run posts no duplicates.
+// fresh holds the issues no open thread already posted, so a re-run posts no duplicates.
 function partitionThreads(threads, issues) {
   const resolve = [];
   const keepOpen = [];
@@ -42,8 +48,15 @@ function partitionThreads(threads, issues) {
     if (thread.isResolved || !isAuthored(thread)) continue;
     (issues.some((issue) => matches(thread, issue)) ? keepOpen : resolve).push(thread);
   }
-  const fresh = issues.filter((issue) => !keepOpen.some((thread) => matches(thread, issue)));
+  const fresh = issues.filter((issue) => !keepOpen.some((thread) => sameFinding(thread, issue)));
   return { resolve, keepOpen, fresh };
 }
 
-module.exports = { partitionThreads };
+// resolveOne returns false when the API call failed; that thread is still open.
+async function resolveThreads({ resolve, keepOpen }, resolveOne) {
+  let resolved = 0;
+  for (const thread of resolve) if (await resolveOne(thread)) resolved++;
+  return { resolved, open: keepOpen.length + resolve.length - resolved };
+}
+
+module.exports = { partitionThreads, resolveThreads };
