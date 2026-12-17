@@ -869,6 +869,15 @@ jobs:
           pr-number: ${{ inputs.pr-number }}
           github-token: ${{ github.token }}
 
+      # The thread counts feed pi_telemetry's trace; global style writes none.
+      - name: Upload thread resolution counts
+        if: ${{ steps.judge.outputs.found == 'true' && inputs.comment-style == 'inline' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pi-post-${{ inputs.pr-number }}-${{ github.run_id }}
+          path: thread-resolution.json
+          if-no-files-found: ignore
+
       - name: Upsert judge comment
         if: ${{ steps.judge.outputs.found == 'true' && inputs.comment-style != 'inline' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
@@ -979,7 +988,7 @@ jobs:
   # OTLP/GenAI trace for the attempt, and posts nothing to the PR.
   pi_telemetry:
     name: Pi Telemetry
-    needs: [pi_review, pi_judge]
+    needs: [pi_review, pi_judge, pi_post]
     if: ${{ !cancelled() }}
     runs-on: "${{ inputs.runner-label }}"
     timeout-minutes: 15
@@ -1031,6 +1040,13 @@ jobs:
         with:
           pattern: pi-judge-${{ inputs.pr-number }}-${{ github.run_id }}
           path: sessions/judge
+
+      - name: Download thread resolution counts
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: pi-post-${{ inputs.pr-number }}-${{ github.run_id }}
+          path: sessions/post
 
       # Telemetry is best effort: a Honeycomb outage or bad key must never
       # fail the workflow run the review and judge already concluded.

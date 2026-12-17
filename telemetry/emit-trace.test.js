@@ -200,6 +200,9 @@ test('emits one trace with workflow, agent and chat spans and billed costs', asy
   const openrouter = await startOpenRouterServer({ 'gen-billed': 0.00123, 'gen-judge': 0.00077 }, seen);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-'));
   writeFixtureSessions(root, { billedGeneration: true });
+  // pi_post's counts artifact, downloaded under sessions/ on inline runs.
+  fs.mkdirSync(path.join(root, 'sessions', 'post'));
+  fs.writeFileSync(path.join(root, 'sessions', 'post', 'thread-resolution.json'), JSON.stringify({ resolved: 3, open: 1 }));
 
   const env = baseEnv({
     honeycombUrl: `http://127.0.0.1:${honeycomb.port}/v1/traces`,
@@ -225,6 +228,8 @@ test('emits one trace with workflow, agent and chat spans and billed costs', asy
   assert.strictEqual(rootAttrs['gen_ai.workflow.name'], 'Pi PR Review');
   assert.strictEqual(rootAttrs['cicd.pipeline.result'], 'success');
   assert.strictEqual(rootAttrs['pi_review.findings.count'], 2);
+  assert.strictEqual(rootAttrs['pi_review.threads.resolved'], 3);
+  assert.strictEqual(rootAttrs['pi_review.threads.open'], 1);
   // Total is the sum of billed_usd over all chat spans, billed and catalog.
   assert.strictEqual(rootAttrs['pi_review.cost.total_usd'], 0.00123 + 0.0003 + 0.00077, JSON.stringify(roots[0].span.attributes));
   assert.strictEqual(rootAttrs['pi_review.run_attempt'], 2);
@@ -394,6 +399,9 @@ test('reads the layout a one-reviewer run downloads', async () => {
   assert.strictEqual(all.filter((s) => s.span.name === 'chat').length, 3);
   const rootAttrs = attrMap(all.find((s) => s.span.name === 'invoke_workflow').span);
   assert.strictEqual(rootAttrs['pi_review.findings.count'], 2);
+  // No counts artifact, as on a global-style run.
+  assert.strictEqual(rootAttrs['pi_review.threads.resolved'], undefined);
+  assert.strictEqual(rootAttrs['pi_review.threads.open'], undefined);
 
   await honeycomb.close();
   await openrouter.close();
