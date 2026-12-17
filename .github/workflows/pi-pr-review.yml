@@ -37,6 +37,11 @@ on:
         required: false
         default: 'https://api.eu1.honeycomb.io/v1/traces'
         type: string
+      models:
+        description: 'PI_REVIEW_MODELS JSON (see README). Overrides the PI_REVIEW_MODELS variable when set.'
+        required: false
+        default: ''
+        type: string
     secrets:
       # Every model runs through OpenRouter. PI_HONEYCOMB_API_KEY feeds the
       # telemetry post job's OTLP export. The other four are unused and
@@ -102,6 +107,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           PI_REVIEW_MODELS: ${{ vars.PI_REVIEW_MODELS }}
+          PI_REVIEW_MODELS_INPUT: ${{ inputs.models }}
         with:
           script: |
             // The judge has no required label, so name it after the model's last
@@ -110,10 +116,16 @@ jobs:
 
             // No built-in models: each repo names its own, so a repo never runs
             // models it did not choose.
-            const raw = (process.env.PI_REVIEW_MODELS ?? '').trim();
+            // A non-empty `models` input wins over the variable.
+            const input = (process.env.PI_REVIEW_MODELS_INPUT ?? '').trim();
+            const raw = input || (process.env.PI_REVIEW_MODELS ?? '').trim();
+            const [src, srcName] = input
+              ? ['inputs.models', "The 'models' input"]
+              : ['vars.PI_REVIEW_MODELS', 'The PI_REVIEW_MODELS variable'];
             if (!raw) {
               core.setFailed(
-                'PI_REVIEW_MODELS is not set. Set it as a repository variable; HiveMQ repos '
+                "No model config: neither the 'models' input nor the PI_REVIEW_MODELS variable is set. "
+                + 'Pass the input or set the repository variable; HiveMQ repos '
                 + 'declare it in hivemq/github (models/@hivemq/github/actions/variables/). '
                 + 'See this action\'s README for the format.',
               );
@@ -123,27 +135,27 @@ jobs:
             try {
               config = JSON.parse(raw);
             } catch (e) {
-              core.setFailed(`PI_REVIEW_MODELS is not valid JSON: ${e.message}`);
+              core.setFailed(`${srcName} is not valid JSON: ${e.message}`);
               return;
             }
 
             if (!Array.isArray(config.review) || config.review.length === 0) {
-              core.setFailed('PI_REVIEW_MODELS.review must be a non-empty array');
+              core.setFailed(`${src}.review must be a non-empty array`);
               return;
             }
             for (const [i, entry] of config.review.entries()) {
               if (!entry.model) {
-                core.setFailed(`PI_REVIEW_MODELS.review[${i}] is missing required field 'model'`);
+                core.setFailed(`${src}.review[${i}] is missing required field 'model'`);
                 return;
               }
               if (!entry.label) {
-                core.setFailed(`PI_REVIEW_MODELS.review[${i}] is missing required field 'label'`);
+                core.setFailed(`${src}.review[${i}] is missing required field 'label'`);
                 return;
               }
             }
 
             if (!config.judge?.model) {
-              core.setFailed('PI_REVIEW_MODELS.judge.model is required');
+              core.setFailed(`${src}.judge.model is required`);
               return;
             }
 

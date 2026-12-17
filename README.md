@@ -169,6 +169,7 @@ job only what it needs:
 | `action-ref`    | `string`  | no       | `v1`     | Git ref of this action to check out for prompt files   |
 | `fail-on`       | `string`  | no       | `none`   | Lowest severity that fails the `Pi gate` check: `critical`, `high`, `medium` or `low`. `none` publishes no check |
 | `honeycomb-url` | `string`  | no       | `https://api.eu1.honeycomb.io/v1/traces` | Honeycomb OTLP traces endpoint. A US1 team sets `https://api.honeycomb.io/v1/traces` |
+| `models`        | `string`  | no       | `''`     | Model config JSON. Overrides the `PI_REVIEW_MODELS` variable when set. See [Model Configuration](#model-configuration) |
 
 ## Pi gate
 
@@ -237,9 +238,9 @@ Drop them from your `secrets:` block.
 
 ## Model Configuration
 
-The review and judge models come from the `PI_REVIEW_MODELS` repository or organization variable. It is required: the
-action has no built-in models and fails if the variable is unset or empty. HiveMQ repos declare it in `hivemq/github`
-(`models/@hivemq/github/actions/variables/`). An example:
+The review and judge models come from the `models` workflow input or the `PI_REVIEW_MODELS` repository or organization
+variable. One of them is required: the action has no built-in models and fails if both are unset or empty. HiveMQ repos
+declare the variable in `hivemq/github` (`models/@hivemq/github/actions/variables/`). An example:
 
 ```json
 {
@@ -254,6 +255,16 @@ action has no built-in models and fails if the variable is unset or empty. HiveM
   "judge": { "model": "openrouter/openai/gpt-6-sol", "thinking": "medium",
     "routing": { "order": ["openai", "azure"], "allow_fallbacks": false } }
 }
+```
+
+A non-empty `models` input overrides the variable for that call. It takes the same JSON and the same checks. Use it to
+run a different model set from one caller, such as a scheduled comparison run:
+
+```yaml
+    uses: hivemq/hivemq-pi-review-action/.github/workflows/pi-pr-review.yml@v1
+    with:
+      pr-number: ${{ fromJson(needs.resolve.outputs.pr-number) }}
+      models: ${{ vars.PI_REVIEW_MODELS_CANARY }}
 ```
 
 Each review entry requires `model` and `label`. The `thinking` field is optional. The `judge` object requires `model`;
