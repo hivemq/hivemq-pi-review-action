@@ -24,23 +24,19 @@ function issueRange(issue) {
   return [issue.line, issue.endLine || issue.line];
 }
 
-// Same finding text, so a different finding on overlapping lines still posts.
-function sameFinding(thread, issue) {
-  return matches(thread, issue) && thread.comments.nodes.some((c) => c.author?.__typename === 'Bot'
-    && c.body?.includes(issue.description));
-}
-
-// A whole-file thread or finding matches anything on the same path.
+// Whole-file threads and findings only match each other on the same path.
 function matches(thread, issue) {
   if (thread.path !== normalizePath(issue.file)) return false;
   const a = threadRange(thread);
   const b = issueRange(issue);
-  return !a || !b || (a[0] <= b[1] && b[0] <= a[1]);
+  if (!a || !b) return !a && !b;
+  return a[0] <= b[1] && b[0] <= a[1];
 }
 
 // Splits the action's own unresolved threads into those whose finding the
 // current review no longer reports (resolve) and those it still does (keepOpen).
-// fresh holds the issues no open thread already posted, so a re-run posts no duplicates.
+// fresh holds the issues with no open thread at their location; the judge rewords
+// findings between runs, so location, not text, decides what was already posted.
 function partitionThreads(threads, issues) {
   const resolve = [];
   const keepOpen = [];
@@ -48,7 +44,7 @@ function partitionThreads(threads, issues) {
     if (thread.isResolved || !isAuthored(thread)) continue;
     (issues.some((issue) => matches(thread, issue)) ? keepOpen : resolve).push(thread);
   }
-  const fresh = issues.filter((issue) => !keepOpen.some((thread) => sameFinding(thread, issue)));
+  const fresh = issues.filter((issue) => !keepOpen.some((thread) => matches(thread, issue)));
   return { resolve, keepOpen, fresh };
 }
 

@@ -34,13 +34,22 @@ test('resolves a thread whose path no longer has a finding', () => {
   assert.deepEqual(partitionThreads(threads, issues).resolve.map((t) => t.id), ['t']);
 });
 
-test('matches file-level threads and whole-file findings on path alone', () => {
-  const threads = [thread('file', { line: null }), thread('lined', { path: 'b.tf', line: 3 })];
-  const issues = [
-    { file: 'main.tf', line: 99, severity: 'low', description: 'x' },
-    { file: 'b.tf', line: null, severity: 'low', description: 'y' },
-  ];
-  assert.deepEqual(partitionThreads(threads, issues).keepOpen.map((t) => t.id), ['file', 'lined']);
+test('matches a whole-file finding only to file-level threads on the same path', () => {
+  const threads = [thread('file', { line: null }), thread('lined', { line: 3 })];
+  const issues = [{ file: 'main.tf', line: null, severity: 'low', description: 'x' }];
+  const { resolve, keepOpen } = partitionThreads(threads, issues);
+  assert.deepEqual(keepOpen.map((t) => t.id), ['file']);
+  assert.deepEqual(resolve.map((t) => t.id), ['lined']);
+});
+
+test('a whole-file finding no longer keeps line threads on that file open', () => {
+  const issues = [{ file: 'main.tf', line: null, severity: 'low', description: 'x' }];
+  assert.deepEqual(partitionThreads([thread('lined', { line: 10 })], issues).resolve.map((t) => t.id), ['lined']);
+});
+
+test('a lined finding does not keep a file-level thread open', () => {
+  const issues = [{ file: 'main.tf', line: 10, severity: 'low', description: 'x' }];
+  assert.deepEqual(partitionThreads([thread('file', { line: null })], issues).resolve.map((t) => t.id), ['file']);
 });
 
 test('leaves threads without the pi-judge marker untouched', () => {
@@ -107,11 +116,21 @@ test('a finding whose earlier thread was resolved is posted again', () => {
   assert.deepEqual(partitionThreads([thread('done', { isResolved: true })], [issue]).fresh, [issue]);
 });
 
-test('posts a different finding that overlaps an open thread', () => {
+test('does not post a different finding on lines that hold an open thread', () => {
   const changed = { file: 'main.tf', line: 9, endLine: 11, severity: 'high', description: 'new problem' };
   const { keepOpen, fresh } = partitionThreads([thread('open', { line: 10, body: '**[high]** old problem' })], [changed]);
   assert.deepEqual(keepOpen.map((x) => x.id), ['open']);
-  assert.deepEqual(fresh, [changed]);
+  assert.deepEqual(fresh, []);
+});
+
+test('a finding reworded across two runs posts nothing new and resolves nothing', () => {
+  const first = { file: 'main.tf', line: 10, severity: 'high', description: 'Bucket is public' };
+  const reworded = { file: 'main.tf', line: 10, endLine: 11, severity: 'high', description: 'The S3 bucket allows public reads' };
+  const posted = thread('open', { line: 10, body: `**[high]** ${first.description}` });
+  const { resolve, keepOpen, fresh } = partitionThreads([posted], [reworded]);
+  assert.deepEqual(resolve, []);
+  assert.deepEqual(keepOpen.map((x) => x.id), ['open']);
+  assert.deepEqual(fresh, []);
 });
 
 test('does not repost a finding whose text is already in an open thread', () => {
