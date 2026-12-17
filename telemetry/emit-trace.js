@@ -162,9 +162,9 @@ function collectChatSpans(agents) {
   return spans;
 }
 
-// Finds the judge's review JSON in the artifact tree and counts its issues
-// array — the same array review-contract/render.js renders findings from.
-function countFindings(sessionsDir) {
+// Finds and parses the first file with this name in the artifact tree;
+// null when it is absent or unreadable.
+function readArtifactJson(sessionsDir, fileName) {
   if (!fs.existsSync(sessionsDir)) return null;
   const stack = [sessionsDir];
   while (stack.length) {
@@ -173,10 +173,9 @@ function countFindings(sessionsDir) {
       const entry = path.join(dir, name.name);
       if (name.isDirectory()) {
         stack.push(entry);
-      } else if (name.name === 'pi-judge-review.json') {
+      } else if (name.name === fileName) {
         try {
-          const review = JSON.parse(fs.readFileSync(entry, 'utf8'));
-          return Array.isArray(review.issues) ? review.issues.length : 0;
+          return JSON.parse(fs.readFileSync(entry, 'utf8'));
         } catch {
           return null;
         }
@@ -184,6 +183,14 @@ function countFindings(sessionsDir) {
     }
   }
   return null;
+}
+
+// Counts the judge review's issues array — the same array
+// review-contract/render.js renders findings from.
+function countFindings(sessionsDir) {
+  const review = readArtifactJson(sessionsDir, 'pi-judge-review.json');
+  if (!review) return null;
+  return Array.isArray(review.issues) ? review.issues.length : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -325,7 +332,7 @@ function buildSpan({ traceId, parentSpanId, name, startMs, endMs, attributes }) 
   };
 }
 
-function buildSpans({ traceId, env, chatSpans, agents, findingsCount }) {
+function buildSpans({ traceId, env, chatSpans, agents, findingsCount, threads }) {
   const configs = [...new Set(chatSpans.map((c) => `${c.provider}/${c.model}`))].sort();
   const totalUsd = chatSpans.reduce((sum, c) => sum + (c.billedUsd || 0), 0);
   const results = [env.PI_REVIEW_RESULT, env.PI_JUDGE_RESULT].filter(Boolean);
@@ -346,6 +353,8 @@ function buildSpans({ traceId, env, chatSpans, agents, findingsCount }) {
       s('gen_ai.workflow.name', env.PI_WORKFLOW_NAME || env.GITHUB_WORKFLOW || SERVICE_NAME),
       s('cicd.pipeline.result', pipelineResult),
       findingsCount != null ? i('pi_review.findings.count', findingsCount) : null,
+      i('pi_review.threads.resolved', threads?.resolved),
+      i('pi_review.threads.open', threads?.open),
       d('pi_review.cost.total_usd', totalUsd),
       ...sharedAttributes(env, configs.join(',')),
     ]),
@@ -449,6 +458,8 @@ async function main(env = process.env) {
     chatSpans,
     agents,
     findingsCount: countFindings(env.PI_SESSIONS_DIR || 'sessions'),
+    // Written by post-inline-review; absent on global-style runs.
+    threads: readArtifactJson(env.PI_SESSIONS_DIR || 'sessions', 'thread-resolution.json'),
   });
 
   // Export is best effort: a Honeycomb outage or a bad key must never fail

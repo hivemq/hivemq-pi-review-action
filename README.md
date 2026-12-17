@@ -37,6 +37,7 @@ from OpenRouter's generation lookup, tagged `pi_review.cost.source=billed`, or, 
 the lookup stays unresolved after the retry budget, pi's catalog estimate tagged
 `pi_review.cost.source=catalog`. The root span carries `pi_review.findings.count`
 and `pi_review.cost.total_usd`, the sum of the chat spans' `pi_review.cost.billed_usd`.
+On `inline` runs it also carries `pi_review.threads.resolved` and `pi_review.threads.open`.
 No prompt, output or tool text is ever exported. Without `PI_HONEYCOMB_API_KEY` the
 job is a no-op and the workflow still concludes success.
 
@@ -130,6 +131,12 @@ job only what it needs:
 - **Fork PRs are refused.** `setup` fails when the PR head is not in the base
   repository, whatever the trigger. A fork PR is content from someone without
   write access.
+- **Public callers keep almost nothing.** When the calling repository is
+  public, the workflow uploads only what later jobs read: `pi-output.md`,
+  `pi-judge-review.json` and `thread-resolution.json`, each kept for one day.
+  It uploads no Pi sessions, review plan, judge input or judge output, so
+  `pi_telemetry` exports no trace for a public caller. Private callers keep
+  every artifact for the repository's default retention.
 - **The model jobs cannot write to the PR.** A model that follows an injected
   instruction has no token to misuse. `pi_post` runs no model. It validates the
   judge's JSON review again, then renders the comment from that JSON.
@@ -212,7 +219,11 @@ Posts findings as line-level review comments via the GitHub Pull Request Reviews
 - **Off-diff findings** (referencing lines outside the PR diff) are posted as file-level comments
 - **Questions** from the judge are included in the review body
 - A severity summary line (e.g. `1 critical · 2 high · 3 medium`) is shown in the review body
-- On re-runs, previous bot reviews are cleaned up (inline comments deleted, body replaced with a superseded notice)
+- On re-runs, the action resolves its own review threads whose finding (same path, overlapping lines) the new
+  review no longer reports, without posting a reply, and leaves the rest open. It does not post a finding on lines
+  that already hold one of its open threads, whatever the wording; a whole-file finding matches only whole-file
+  threads. It never touches threads it did not write in
+- On re-runs, previous bot review bodies are replaced with a superseded notice; their inline comments stay
 
 To opt in, pass `comment-style: inline` in the caller workflow:
 
