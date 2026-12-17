@@ -561,7 +561,7 @@ jobs:
           fi
 
       - name: Upload Pi output
-        if: always()
+        if: ${{ always() && github.event.repository.private }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pi-pr-review-${{ matrix.label }}-${{ inputs.pr-number }}-${{ github.run_id }}
@@ -569,6 +569,17 @@ jobs:
             pi-output.md
             pi-review-plan.txt
             pi-sessions/
+          if-no-files-found: ignore
+
+      # The action is public only for a technical reason, so a public caller
+      # keeps only what pi_judge reads, for one day.
+      - name: Upload Pi output (public caller)
+        if: ${{ always() && !github.event.repository.private }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pi-pr-review-${{ matrix.label }}-${{ inputs.pr-number }}-${{ github.run_id }}
+          path: pi-output.md
+          retention-days: 1
           if-no-files-found: ignore
 
   pi_judge:
@@ -791,7 +802,7 @@ jobs:
           fi
 
       - name: Upload judge output
-        if: always()
+        if: ${{ always() && github.event.repository.private }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pi-judge-${{ inputs.pr-number }}-${{ github.run_id }}
@@ -800,6 +811,16 @@ jobs:
             pi-judge-output.md
             judge-input.md
             pi-sessions/
+          if-no-files-found: ignore
+
+      # pi_post and pi_gate read only the review JSON.
+      - name: Upload judge output (public caller)
+        if: ${{ always() && !github.event.repository.private }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pi-judge-${{ inputs.pr-number }}-${{ github.run_id }}
+          path: pi-judge-review.json
+          retention-days: 1
           if-no-files-found: ignore
 
   # The only job that writes to the PR. It runs no model, holds no API keys, and
@@ -871,11 +892,20 @@ jobs:
 
       # The thread counts feed pi_telemetry's trace; global style writes none.
       - name: Upload thread resolution counts
-        if: ${{ steps.judge.outputs.found == 'true' && inputs.comment-style == 'inline' }}
+        if: ${{ steps.judge.outputs.found == 'true' && inputs.comment-style == 'inline' && github.event.repository.private }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pi-post-${{ inputs.pr-number }}-${{ github.run_id }}
           path: thread-resolution.json
+          if-no-files-found: ignore
+
+      - name: Upload thread resolution counts (public caller)
+        if: ${{ steps.judge.outputs.found == 'true' && inputs.comment-style == 'inline' && !github.event.repository.private }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pi-post-${{ inputs.pr-number }}-${{ github.run_id }}
+          path: thread-resolution.json
+          retention-days: 1
           if-no-files-found: ignore
 
       - name: Upsert judge comment
@@ -1020,8 +1050,9 @@ jobs:
         with:
           node-version: 24
 
-      # Zero artifact matches is normal — merged or skipped runs, or a caller
-      # without a Honeycomb key — so tolerate it like pi_post tolerates a
+      # Zero artifact matches is normal — merged or skipped runs, a caller
+      # without a Honeycomb key, or a public caller, which uploads no
+      # sessions — so tolerate it like pi_post tolerates a
       # missing judge artifact.
       - name: Download review session artifacts
         continue-on-error: true

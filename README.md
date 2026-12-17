@@ -131,6 +131,12 @@ job only what it needs:
 - **Fork PRs are refused.** `setup` fails when the PR head is not in the base
   repository, whatever the trigger. A fork PR is content from someone without
   write access.
+- **Public callers keep almost nothing.** When the calling repository is
+  public, the workflow uploads only what later jobs read: `pi-output.md`,
+  `pi-judge-review.json` and `thread-resolution.json`, each kept for one day.
+  It uploads no Pi sessions, review plan, judge input or judge output, so
+  `pi_telemetry` exports no trace for a public caller. Private callers keep
+  every artifact for the repository's default retention.
 - **The model jobs cannot write to the PR.** A model that follows an injected
   instruction has no token to misuse. `pi_post` runs no model. It validates the
   judge's JSON review again, then renders the comment from that JSON.
