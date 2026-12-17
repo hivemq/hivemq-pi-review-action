@@ -25,9 +25,9 @@ function extractParseScript() {
 
 const SCRIPT = extractParseScript();
 
-// Runs the parse script with PI_REVIEW_MODELS set to `raw`, returning the
-// outputs it set plus any setFailed message.
-function run(raw) {
+// Runs the parse script with PI_REVIEW_MODELS set to `raw` and the `models`
+// input set to `input`, returning the outputs it set plus any setFailed message.
+function run(raw, input) {
   const outputs = {};
   let failed = null;
   const core = {
@@ -36,6 +36,7 @@ function run(raw) {
     warning: () => {},
   };
   const env = raw === undefined ? {} : { PI_REVIEW_MODELS: raw };
+  if (input !== undefined) env.PI_REVIEW_MODELS_INPUT = input;
   vm.runInNewContext(`(function (core, process) {\n${SCRIPT}\n})(core, proc)`, {
     core,
     proc: { env },
@@ -78,13 +79,37 @@ const ROUTED_CONFIG = {
     routing: { order: ['openai', 'azure'], allow_fallbacks: false } },
 };
 
-test('fails clearly when PI_REVIEW_MODELS is unset or empty', () => {
+test('fails clearly when neither the models input nor PI_REVIEW_MODELS is set', () => {
   for (const raw of [undefined, '', '  ']) {
-    const { outputs, failed } = run(raw);
-    assert.match(failed ?? '', /PI_REVIEW_MODELS is not set/);
-    assert.match(failed, /hivemq\/github/);
-    assert.deepStrictEqual(outputs, {});
+    for (const input of [undefined, '', '  ']) {
+      const { outputs, failed } = run(raw, input);
+      assert.match(failed ?? '', /neither the 'models' input nor the PI_REVIEW_MODELS variable is set/);
+      assert.match(failed, /hivemq\/github/);
+      assert.deepStrictEqual(outputs, {});
+    }
   }
+});
+
+test('the models input overrides PI_REVIEW_MODELS', () => {
+  const { outputs, failed } = run(JSON.stringify(ROUTED_CONFIG), JSON.stringify(GLM_CONFIG));
+  assert.strictEqual(failed, null);
+  assert.strictEqual(outputs['judge-model'], 'openrouter/z-ai/glm-5.3-flash');
+});
+
+test('an empty models input falls back to PI_REVIEW_MODELS', () => {
+  const { outputs, failed } = run(JSON.stringify(ROUTED_CONFIG), ' ');
+  assert.strictEqual(failed, null);
+  assert.strictEqual(outputs['judge-model'], 'openrouter/openai/gpt-6-sol');
+});
+
+test('validation errors name the source that failed', () => {
+  assert.match(run(undefined, '{').failed ?? '', /^The 'models' input is not valid JSON/);
+  assert.match(run('{').failed ?? '', /^The PI_REVIEW_MODELS variable is not valid JSON/);
+  assert.match(run(undefined, '{"review":[]}').failed ?? '', /^inputs\.models\.review must be a non-empty array/);
+  assert.match(run('{"review":[{"label":"x"}]}').failed ?? '', /^vars\.PI_REVIEW_MODELS\.review\[0\] is missing required field 'model'/);
+  // A broken input fails even when the variable is valid: no silent fallback.
+  assert.match(run(JSON.stringify(GLM_CONFIG), '{"review":[{"model":"m","label":"l"}]}').failed ?? '',
+    /^inputs\.models\.judge\.model is required/);
 });
 
 test('builds the routing overlay and a routing-free matrix', () => {
