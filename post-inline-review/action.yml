@@ -39,15 +39,15 @@ runs:
             severityCounts,
           } = require(`${process.env.ACTION_PATH}/../review-contract/render.js`);
 
-          const comments = toComments(review);
           const questions = review.questions.map((q) =>
             q.source && q.source.length ? `${q.text} *(from: ${q.source.join(', ')})*` : q.text,
           );
 
           // --- Resolve threads whose finding is gone ---
 
-          // Runs before the cleanup below, which deletes the comments that
-          // prove a thread is ours. Best effort, like that cleanup.
+          // Best effort: on failure every finding is posted, as before threads were tracked.
+          let fresh = review.issues;
+          let counts = null;
           try {
             const { partitionThreads } = require(`${process.env.ACTION_PATH}/resolve-threads.js`);
             const threads = [];
@@ -61,7 +61,7 @@ runs:
                         pageInfo { hasNextPage endCursor }
                         nodes {
                           id isResolved path line startLine originalLine originalStartLine
-                          comments(first: 1) {
+                          comments(first: 100) {
                             nodes { body author { __typename } pullRequestReview { body } }
                           }
                         }
@@ -75,7 +75,7 @@ runs:
               after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
             } while (after);
 
-            const { resolve, keepOpen } = partitionThreads(threads, review.issues);
+            const { resolve, keepOpen, fresh: uncovered } = partitionThreads(threads, review.issues);
             let resolved = 0;
             for (const thread of resolve) {
               try {
@@ -90,12 +90,17 @@ runs:
                 core.warning(`Could not resolve review thread ${thread.id}: ${e.message}`);
               }
             }
-            fs.writeFileSync('thread-resolution.json', JSON.stringify({ resolved, open: keepOpen.length }));
+            fresh = uncovered;
+            counts = { resolved, open: keepOpen.length };
           } catch (e) {
             core.warning(`Could not resolve fixed review threads: ${e.message}`);
           }
+          // Threads posted below are open too; counts stay unset if threads could not be read.
+          const writeCounts = () => counts && fs.writeFileSync('thread-resolution.json', JSON.stringify(counts));
 
-          // --- Clean up previous bot reviews ---
+          const comments = toComments({ ...review, issues: fresh });
+
+          // --- Supersede previous bot reviews ---
 
           const marker = '<!-- pi-judge -->';
           const reviews = await github.paginate(github.rest.pulls.listReviews, {
@@ -104,27 +109,7 @@ runs:
           const markedReviews = reviews.filter(
             (review) => review.user?.type === 'Bot' && review.body?.includes(marker),
           );
-          const markedReviewIds = new Set(markedReviews.map((review) => review.id));
 
-          // File-level comments are represented by reviews with empty bodies, so
-          // they carry the marker themselves. Fetch all review comments once rather
-          // than querying every bot review individually.
-          const reviewComments = await github.paginate(github.rest.pulls.listReviewComments, {
-            owner, repo, pull_number, per_page: 100,
-          });
-          const commentsToDelete = reviewComments.filter((comment) =>
-            comment.user?.type === 'Bot'
-              && (markedReviewIds.has(comment.pull_request_review_id) || comment.body?.includes(marker)),
-          );
-          for (const comment of commentsToDelete) {
-            try {
-              await github.rest.pulls.deleteReviewComment({
-                owner, repo, comment_id: comment.id,
-              });
-            } catch (e) {
-              core.warning(`Could not delete review comment ${comment.id}: ${e.message}`);
-            }
-          }
           for (const review of markedReviews) {
             try {
               await github.rest.pulls.updateReview({
@@ -136,10 +121,11 @@ runs:
             }
           }
 
-          // Cleanup must still run when the latest judge found nothing, otherwise
-          // findings from an older run remain visible after a clean review.
+          // Superseding must still run when nothing new is posted, otherwise an
+          // older summary stays visible after a clean review.
           if (comments.length === 0 && questions.length === 0) {
-            core.info('No inline comments or questions to post.');
+            core.info('No new inline comments or questions to post.');
+            writeCounts();
             return;
           }
 
@@ -158,6 +144,7 @@ runs:
           }
           if (kept.length === 0 && questions.length === 0) {
             core.info('No findings within the PR delta and no questions to post.');
+            writeCounts();
             return;
           }
 
@@ -207,6 +194,7 @@ runs:
               body: reviewBody,
               comments: onDiff,
             });
+            if (counts) counts.open += onDiff.length;
           } catch (e) {
             core.warning(`Could not create review with ${onDiff.length} inline comment(s): ${e.message}`);
           }
@@ -225,7 +213,9 @@ runs:
                 subject_type: 'file',
                 body: `${formatFileLevelBody(c)}\n\n${marker}`,
               });
+              if (counts) counts.open++;
             } catch (e) {
               core.warning(`Could not post file-level comment on ${c.path}: ${e.message}`);
             }
           }
+          writeCounts();

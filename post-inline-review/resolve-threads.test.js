@@ -5,12 +5,14 @@ const assert = require('node:assert/strict');
 const { partitionThreads } = require('./resolve-threads.js');
 
 // Shaped like a GraphQL `reviewThreads` node.
-function thread(id, { path = 'main.tf', line = 10, startLine = null, author = 'Bot', body = '**[high]** x', reviewBody = '<!-- pi-judge -->\nsummary', isResolved = false } = {}) {
+function thread(id, { path = 'main.tf', line = 10, startLine = null, author = 'Bot', body = '**[high]** x', reviewBody = '<!-- pi-judge -->\nsummary', isResolved = false, replies = [] } = {}) {
   return {
     id, isResolved, path, line, startLine, originalLine: line, originalStartLine: startLine,
-    comments: { nodes: [{ body, author: { __typename: author }, pullRequestReview: { body: reviewBody } }] },
+    comments: { nodes: [{ body, author: { __typename: author }, pullRequestReview: { body: reviewBody } }, ...replies] },
   };
 }
+
+const humanReply = { body: 'I disagree', author: { __typename: 'User' }, pullRequestReview: { body: '' } };
 
 test('resolves the thread of a fixed finding and keeps a repeated finding open', () => {
   const threads = [thread('fixed', { line: 40 }), thread('repeated', { line: 10 })];
@@ -70,4 +72,37 @@ test('falls back to the original line when an outdated thread has none', () => {
   const t = { ...thread('outdated'), line: null, originalLine: 10 };
   const issues = [{ file: 'main.tf', line: 10, severity: 'low', description: 'x' }];
   assert.deepEqual(partitionThreads([t], issues).keepOpen.map((x) => x.id), ['outdated']);
+});
+
+test('keeps a bot thread with human replies open while its finding is reported, then resolves it once fixed', () => {
+  const t = thread('discussed', { replies: [humanReply] });
+  const issue = { file: 'main.tf', line: 10, severity: 'high', description: 'x' };
+  assert.deepEqual(partitionThreads([t], [issue]).keepOpen.map((x) => x.id), ['discussed']);
+  assert.deepEqual(partitionThreads([t], []).resolve.map((x) => x.id), ['discussed']);
+});
+
+test('treats a thread as ours when a later bot comment carries the marker', () => {
+  const t = thread('late', {
+    author: 'User', body: 'question', reviewBody: '',
+    replies: [{ body: 'answer\n\n<!-- pi-judge -->', author: { __typename: 'Bot' }, pullRequestReview: { body: '' } }],
+  });
+  assert.deepEqual(partitionThreads([t], []).resolve.map((x) => x.id), ['late']);
+});
+
+test('does not treat a human reply quoting the marker as ours', () => {
+  const t = thread('quoted', { author: 'User', body: 'hi', reviewBody: '', replies: [{ ...humanReply, body: '<!-- pi-judge -->' }] });
+  assert.equal(partitionThreads([t], []).resolve.length, 0);
+});
+
+test('a repeat run posts only findings without an open thread', () => {
+  const repeated = { file: 'main.tf', line: 10, severity: 'high', description: 'x' };
+  const added = { file: 'main.tf', line: 50, severity: 'low', description: 'y' };
+  const { keepOpen, fresh } = partitionThreads([thread('open', { line: 10 })], [repeated, added]);
+  assert.deepEqual(keepOpen.map((x) => x.id), ['open']);
+  assert.deepEqual(fresh, [added]);
+});
+
+test('a finding whose earlier thread was resolved is posted again', () => {
+  const issue = { file: 'main.tf', line: 10, severity: 'high', description: 'x' };
+  assert.deepEqual(partitionThreads([thread('done', { isResolved: true })], [issue]).fresh, [issue]);
 });

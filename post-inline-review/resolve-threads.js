@@ -4,12 +4,11 @@ const { normalizePath } = require('../review-contract/render.js');
 
 const MARKER = '<!-- pi-judge -->';
 
-// Only threads this action opened: a bot-authored first comment carrying the
-// marker itself (file-level comments) or in its parent review's body.
+// Only threads this action wrote in: any bot comment carrying the marker
+// itself (file-level comments) or in its parent review's body.
 function isAuthored(thread) {
-  const first = thread.comments.nodes[0];
-  return first?.author?.__typename === 'Bot'
-    && [first.body, first.pullRequestReview?.body].some((b) => b?.includes(MARKER));
+  return thread.comments.nodes.some((c) => c.author?.__typename === 'Bot'
+    && [c.body, c.pullRequestReview?.body].some((b) => b?.includes(MARKER)));
 }
 
 // An outdated thread loses its current line, so fall back to the original.
@@ -35,6 +34,7 @@ function matches(thread, issue) {
 
 // Splits the action's own unresolved threads into those whose finding the
 // current review no longer reports (resolve) and those it still does (keepOpen).
+// fresh holds the issues no open thread covers yet, so a re-run posts no duplicates.
 function partitionThreads(threads, issues) {
   const resolve = [];
   const keepOpen = [];
@@ -42,7 +42,8 @@ function partitionThreads(threads, issues) {
     if (thread.isResolved || !isAuthored(thread)) continue;
     (issues.some((issue) => matches(thread, issue)) ? keepOpen : resolve).push(thread);
   }
-  return { resolve, keepOpen };
+  const fresh = issues.filter((issue) => !keepOpen.some((thread) => matches(thread, issue)));
+  return { resolve, keepOpen, fresh };
 }
 
 module.exports = { partitionThreads };

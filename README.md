@@ -213,9 +213,10 @@ Posts findings as line-level review comments via the GitHub Pull Request Reviews
 - **Off-diff findings** (referencing lines outside the PR diff) are posted as file-level comments
 - **Questions** from the judge are included in the review body
 - A severity summary line (e.g. `1 critical · 2 high · 3 medium`) is shown in the review body
-- On re-runs, the action first resolves its own review threads whose finding (same path, overlapping lines) the new
-  review no longer reports, without posting a reply. It never touches threads it did not open
-- On re-runs, previous bot reviews are cleaned up (inline comments deleted, body replaced with a superseded notice)
+- On re-runs, the action resolves its own review threads whose finding (same path, overlapping lines) the new
+  review no longer reports, without posting a reply, and leaves the rest open. It posts only findings that have no
+  open thread yet, and never touches threads it did not write in
+- On re-runs, previous bot review bodies are replaced with a superseded notice; their inline comments stay
 
 To opt in, pass `comment-style: inline` in the caller workflow:
 
