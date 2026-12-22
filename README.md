@@ -78,8 +78,8 @@ on:
         type: boolean
 
 # Least privilege: the token only needs to read by default. Only the `review`
-# job below grants write, and it is a ceiling; the reusable workflow gives write
-# to its posting job alone.
+# job below grants write, and it is a ceiling. In the reusable workflow, only the
+# posting job and the gate job use it.
 permissions:
   contents: read
 
@@ -112,6 +112,25 @@ jobs:
       PI_HONEYCOMB_API_KEY: ${{ secrets.PI_HONEYCOMB_API_KEY }}
 ```
 
+### Review without posting
+
+With `post-comment: false` and `fail-on` unset, the review writes nothing to the PR. The calling job can then grant
+read scopes only:
+
+```yaml
+  review:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: hivemq/hivemq-pi-review-action/.github/workflows/pi-pr-review.yml@v1
+    with:
+      pr-number: ...
+      post-comment: false
+```
+
+The reusable workflow requests no write scope itself. GitHub fails the whole call when a called job asks for more than
+the caller grants. That holds even for a job the run would skip. So the jobs that write inherit the caller's grant.
+
 ## Security model
 
 The review runs a model over PR content, with API keys in the environment.
@@ -123,7 +142,7 @@ job only what it needs:
 | `setup`     | metadata only | no            | no          |
 | `pi_review` | yes          | yes            | no          |
 | `pi_judge`  | yes          | yes            | no          |
-| `pi_post`   | no (JSON review only) | no    | yes         |
+| `pi_post`   | no (JSON review only) | no    | all the caller grants |
 | `pi_gate`   | no (JSON review only) | no    | all the caller grants |
 | `pi_telemetry` | no (session files only) | OpenRouter, cost lookup only | no       |
 
@@ -163,7 +182,7 @@ job only what it needs:
 | Input           | Type      | Required | Default  | Description                                            |
 |-----------------|-----------|----------|----------|--------------------------------------------------------|
 | `pr-number`     | `number`  | yes      | n/a      | PR number to review                                    |
-| `post-comment`  | `boolean` | no       | `true`   | Post/update PR comment with judge results              |
+| `post-comment`  | `boolean` | no       | `true`   | Post/update PR comment with judge results. `false` needs no write scope from the caller |
 | `comment-style` | `string`  | no       | `global` | `global` for a single PR comment, `inline` for line-level review comments |
 | `runner-label`  | `string`  | no       | `pi`     | Runner label for review/judge jobs                     |
 | `action-ref`    | `string`  | no       | `v1`     | Git ref of this action to check out for prompt files   |
